@@ -8,6 +8,7 @@ import dev.xkotelek.quickshop.util.UpdateManager;
 
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
 
 public final class quickshop extends JavaPlugin {
     /** Base URL of the quickshop API. Fixed - it is not a config option. */
@@ -15,6 +16,7 @@ public final class quickshop extends JavaPlugin {
 
     private ConfigManager configManager;
     private PurchaseManager purchaseManager;
+    private BukkitTask pollTask;
 
     @Override
     public void onEnable() {
@@ -34,8 +36,8 @@ public final class quickshop extends JavaPlugin {
             getLogger().severe("Command 'quickshop' is missing from plugin.yml - commands disabled.");
         }
 
-        long intervalTicks = Math.max(3, getConfig().getInt("checkIntervalSeconds", 5)) * 20L;
-        getServer().getScheduler().runTaskTimerAsynchronously(this, purchaseManager::pollOnce, 20L, intervalTicks);
+        getServer().getScheduler().runTask(this, purchaseManager::replayJournal);
+        schedulePoll();
 
         new UpdateManager(this).checkForUpdates();
 
@@ -44,8 +46,26 @@ public final class quickshop extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (purchaseManager != null) purchaseManager.stop();
+        if (pollTask != null) {
+            pollTask.cancel();
+            pollTask = null;
+        }
         getServer().getScheduler().cancelTasks(this);
         getLogger().info("Disabled quickshop v" + getDescription().getVersion());
+    }
+
+    public void reloadPlugin() {
+        reloadConfig();
+        configManager.checkAndFixConfig();
+        purchaseManager.reload();
+        schedulePoll();
+    }
+
+    private void schedulePoll() {
+        if (pollTask != null) pollTask.cancel();
+        long intervalTicks = Math.max(3, getConfig().getInt("checkIntervalSeconds", 5)) * 20L;
+        pollTask = getServer().getScheduler().runTaskTimerAsynchronously(this, purchaseManager::pollOnce, 20L, intervalTicks);
     }
 
     public PurchaseManager getPurchaseManager() {

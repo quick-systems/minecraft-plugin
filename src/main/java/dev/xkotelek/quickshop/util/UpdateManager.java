@@ -1,13 +1,13 @@
 package dev.xkotelek.quickshop.util;
 
+import com.google.gson.JsonObject;
+import dev.xkotelek.quickshop.delivery.ChatText;
+import dev.xkotelek.quickshop.delivery.Http;
+import dev.xkotelek.quickshop.delivery.Json;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitRunnable;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.Arrays;
 
 public class UpdateManager {
@@ -29,25 +29,16 @@ public class UpdateManager {
             public void run() {
                 try {
                     String apiUrl = String.format("https://api.github.com/repos/%s/%s/releases/latest", repoOwner, repoName);
-                    HttpURLConnection connection = (HttpURLConnection) new URL(apiUrl).openConnection();
-                    connection.setRequestProperty("Accept", "application/vnd.github+json");
-                    connection.setRequestProperty("User-Agent", "UpdateChecker");
+                    Http.Response response = Http.get(apiUrl, "application/vnd.github+json", "UpdateChecker");
 
-                    if (connection.getResponseCode() != 200) {
+                    if (response.status != 200) {
                         plugin.getLogger().warning("quickshop | Couldn't fetch latest version.");
                         return;
                     }
 
-                    BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()));
-                    StringBuilder responseBuilder = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        responseBuilder.append(line);
-                    }
-                    reader.close();
-
-                    String jsonResponse = responseBuilder.toString();
-                    String latestVersion = parseTagName(jsonResponse);
+                    JsonObject release = Json.parseObject(response.body);
+                    String tag = release == null ? null : Json.string(release, "tag_name", null);
+                    String latestVersion = tag == null ? null : ChatText.strip(tag);
 
                     if (latestVersion == null) {
                         plugin.getLogger().warning("quickshop | Couldn't fetch latest version.");
@@ -71,16 +62,6 @@ public class UpdateManager {
                 }
             }
         }.runTaskTimerAsynchronously(plugin, 0, checkInterval);
-    }
-
-    private String parseTagName(String jsonResponse) {
-        String tagField = "\"tag_name\":\"";
-        int index = jsonResponse.indexOf(tagField);
-        if (index == -1) return null;
-        int start = index + tagField.length();
-        int end = jsonResponse.indexOf("\"", start);
-        if (end == -1) return null;
-        return jsonResponse.substring(start, end);
     }
 
     private boolean isVersionOutdated(String currentVersion, String latestVersion) {

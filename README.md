@@ -47,9 +47,11 @@ Needs Maven and a JDK. 17 or 21 is fine, since it still targets Java 8 output.
 mvn clean package
 ```
 
-The jar lands in `target/quickshop-<version>.jar`. Pushes to `main` are also
-built and released by the GitHub Actions workflow in
-[`.github/workflows/maven.yml`](.github/workflows/maven.yml).
+The build runs the unit tests in `src/test/java` and the jar lands in
+`target/quickshop-<version>.jar`. The GitHub Actions workflow in
+[`.github/workflows/maven.yml`](.github/workflows/maven.yml) builds and tests
+every push and pull request with a read only token. Only pushes to `main` reach
+the separate release job, which publishes the jar built for that push.
 
 ## Install
 
@@ -70,17 +72,22 @@ built and released by the GitHub Actions workflow in
 | `checkIntervalSeconds` | Poll interval, minimum 3 | default `5` |
 | `deliverToOfflinePlayers` | Deliver even when the buyer is offline | default `true` |
 | `broadcastBoughtMessage` | Announce the sale to everyone, or only to the buyer | default `true` |
-| `boughtMessage` | The lines sent on a sale | supports `%player%` and `%item%` |
+| `boughtMessage` | The lines sent on a sale | supports `%player%` and `%item%`, colour codes come from the template only |
 | `debug` | Verbose logging | `false` |
 
-Product commands use `{{player}}` (or `%player%`) as the placeholder, for
-example `lp user {{player}} parent add vip`.
+Product commands use `{player}` as the placeholder, like the quickshop
+dashboard, for example `lp user {player} parent add vip`. `{{player}}` and
+`%player%` work too.
+
+`/quickshop reload` reads the config again, repairs missing or mistyped keys the
+same way a restart does, and applies a new `checkIntervalSeconds` straight away.
 
 ### Who sees the sale
 
 `broadcastBoughtMessage: true` announces every sale server-wide. Set it to
-`false` and only the buyer gets the message — nothing is sent if they are
-offline. An empty `boughtMessage` list sends nothing at all.
+`false` and only the buyer gets the message. Nothing is sent if they are
+offline. An empty `boughtMessage` list sends nothing at all. Colour codes inside
+a product name or a nickname are stripped before they go into the message.
 
 The shop can also decide per order: an order carrying a `broadcast` boolean
 (`broadcast_message` is accepted too) overrides the config, so a quiet purchase
@@ -92,9 +99,115 @@ Running the plugin on several backend servers behind BungeeCord or Waterfall?
 In the quickshop dashboard open **Modes** and add one mode per server, each
 carrying that server's internal address such as `10.0.0.5:25565`. Set
 `serverInternalIp` on each server to the matching address and give every product
-a server mode. Each backend then runs only the orders routed to it.
+a server mode. Each backend then runs only the orders routed to it, and skips
+an order whose server names a different backend.
+
+quickshop refuses a cart that mixes products of different server modes, so the
+buyer checks out each server's items separately and every order belongs to one
+backend. Products without a mode can join any cart. Orders without a server
+mode are offered to every backend, and only the one that claims the order runs
+it.
 
 A single server needs none of this.
+
+## How delivery works
+
+Every few seconds the plugin asks quickshop for undelivered orders, up to 10
+pages of 50 per poll. The next poll carries on where the last one stopped and
+starts over from the oldest order once it reaches the end of the queue, so any
+number of orders held for offline buyers never hide newer orders. A poll that is
+still running when the next one is due is skipped.
+
+quickshop keeps every page under 512 KiB. If a page still cannot be read, the
+plugin asks for the same page with 10 orders, then with 1, and logs a warning
+once for that page. An order too large to send through the API is listed
+without its commands. The plugin logs it once and leaves it for the shop owner
+to deliver by hand, and the orders behind it are delivered as usual.
+
+**Claiming.** Before it runs anything the plugin claims the order. Only the
+server whose claim quickshop confirms runs the commands. Any other server, or a
+second poll on the same server, is told the order is already delivered and
+skips it, so a paid order runs once.
+
+**Claim token.** Each claim carries a random `claim_token` that the plugin
+writes to the delivery journal before it sends the claim. quickshop stores the
+token when it marks the order delivered. A repeated claim with the same token
+is answered `claimed: true` again, and a different token or no token gets
+`409 already_delivered`. When the answer to a claim is lost (a timeout, a reset
+or a gateway error page), the order stays in the journal as pending and the
+plugin retries it with the same token on every poll and on the next start, so
+it runs once even when quickshop had already marked it delivered. Only an
+answer about the order itself settles a pending claim: a confirmed claim,
+`409` (already delivered, refunded, disputed or too large) or `404 Order not
+found`. An authentication or configuration error, such as a wrong `apiKey` or
+`shopId` after a reload, keeps the claim pending and it is retried with the
+same token once the config is fixed. Each pending claim remembers the shop it
+was sent for and is always retried for that shop, so changing `shopId` never
+drops a claim that quickshop had already recorded. When a claim is answered
+`409 disputed`, quickshop hands the order back as undelivered and lists it again
+once the dispute is closed in the seller's favour, and the plugin claims and
+runs it then. Older plugin builds send no token and keep the earlier
+behaviour. A quickshop server that predates claim tokens answers a
+claim with `error: false` and no `claimed` field. This build counts that answer
+as a claim, so orders keep being delivered, and logs a warning once that two
+servers polling the same shop may both run an order until quickshop is updated.
+
+**All commands run.** An order holds one command per unit bought, for every
+product in the cart. The plugin runs all of them in order, at most 50 per server
+tick, so a large order is spread over several ticks. An order without commands
+still uses one of those 50, and the orders finished in one tick leave the
+journal in one write. A command that fails is
+logged with its position in the order and the remaining commands, and the
+remaining orders, still run.
+
+**Nicknames.** A nickname must be 3 to 16 letters, digits or underscores, the
+same rule quickshop applies at checkout. An order with a missing or invalid
+nickname is never claimed or run. It stays undelivered and is logged once.
+
+**Delivery journal.** Each claimed order is kept in
+`plugins/quickshop/delivery-journal.json` with its buyer, its commands and how
+many of them have run, and is removed once all of them have run. The progress
+of each command goes to `delivery-journal.json.progress` next to it, and
+`delivery-journal.json.lock` keeps two plugin instances from writing at once. If the
+server stops or crashes in between, the plugin carries on with the leftover
+entries on the next start from the first command that has not run yet, and
+logs each one. With `deliverToOfflinePlayers: false` a leftover entry, or an
+order whose buyer left between the claim and the delivery, waits until its
+buyer is online. The journal holds at most 256 orders and 4 MiB. Waiting orders
+never block other buyers: when the journal holds nothing but waiting orders and
+a new order does not fit, the oldest waiting ones are delivered right away with
+a warning, only as many as the new order needs, and the new order is claimed on
+the next poll. While any order in the journal is still being claimed or
+delivered, no waiting order is released and new orders wait on quickshop until
+the journal drains. An order that is larger than the whole journal on its own is
+never claimed and never releases a waiting order; it is logged once and stays
+undelivered, so deliver it by hand.
+On a stop or a reload the plugin waits up to 21 seconds for claims that are
+still running, and an instance that has been stopped never writes the journal
+again. Do not edit the file while the server is running. If it cannot be read
+or holds more than it allows, the plugin logs an error, leaves the file as it
+is and delivers nothing until the file is fixed or moved away.
+
+## Deploying an update
+
+Deploy quickshop first and release the plugin jar after it. The release job
+publishes the jar on every push to `main` and the update check then offers it
+to every server, so hold the push until the new quickshop is live. Against an
+older quickshop this build keeps delivering with known limits, and logs a
+warning once when it detects one (an order list without `next_cursor`):
+
+- The older order list holds only the oldest 50 undelivered orders. Orders the
+  plugin will not run (an invalid nickname such as a Bedrock `.Name`, another
+  server, or a buyer who is offline with `deliverToOfflinePlayers: false`) stay
+  in that list, and once all 50 are such orders no newer order is seen. The
+  plugin logs this as a warning; deliver those orders by hand or update
+  quickshop.
+- The older list has no size limit. A list larger than 1 MiB is read up to
+  1 MiB and the complete orders in it are delivered, the rest on later polls.
+  An order larger than 1 MiB on its own cannot be read and blocks the orders
+  behind it until it is delivered by hand.
+- Exclusive claims across several servers, refund and dispute holds at claim
+  time and the page size limits only work once quickshop has been updated.
 
 ## Commands and permissions
 
@@ -110,7 +223,7 @@ A single server needs none of this.
 - `/quickshop test` should answer *"Connected to the API successfully."* If not,
   re-check `shopId` and `apiKey`.
 - Make a test purchase in your shop. The plugin claims the order within a few
-  seconds, sends the message and runs the product's command.
+  seconds, runs every command of the product and sends the message.
 
 ## The quick systems family
 
