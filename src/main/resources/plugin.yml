@@ -18,7 +18,7 @@ commands:
 
 permissions:
   quickshop.admin:
-    description: Receive update notices and use every quickshop subcommand.
+    description: Use every quickshop subcommand.
     default: op
     children:
       quickshop.reload: true

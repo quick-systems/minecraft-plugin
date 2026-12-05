@@ -1,92 +1,72 @@
 package dev.xkotelek.quickshop.util;
 
-import com.google.gson.JsonObject;
-import dev.xkotelek.quickshop.delivery.ChatText;
-import dev.xkotelek.quickshop.delivery.Http;
-import dev.xkotelek.quickshop.delivery.Json;
-import org.bukkit.Bukkit;
+import dev.xkotelek.quickshop.update.HttpsUpdateHttp;
+import dev.xkotelek.quickshop.update.UpdateChecker;
+import dev.xkotelek.quickshop.update.UpdateDownloader;
+import dev.xkotelek.quickshop.update.UpdateHttp;
+import dev.xkotelek.quickshop.update.UpdateScheduler;
+import dev.xkotelek.quickshop.update.UpdateSettings;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitRunnable;
 
-import java.util.Arrays;
+import java.nio.file.Path;
+import java.util.logging.Logger;
 
 public class UpdateManager {
 
-    private final Plugin plugin;
-    private final String repoOwner = "quick-systems";
-    private final String repoName = "minecraft-plugin";
+    private final UpdateChecker checker;
+    private final UpdateScheduler scheduler;
+    private final Logger logger;
+    private volatile UpdateSettings settings = UpdateSettings.DISABLED;
+    private boolean initialCheckScheduled;
 
-    public UpdateManager(Plugin plugin) {
-        this.plugin = plugin;
+    public UpdateManager(UpdateChecker checker, UpdateScheduler scheduler, Logger logger) {
+        this.checker = checker;
+        this.scheduler = scheduler;
+        this.logger = logger;
     }
 
-    public void checkForUpdates() {
-        // 15 minutes interval (15 * 60 * 20 ticków = 18000 ticków)
-        int checkInterval = 15 * 60 * 20;
-
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                try {
-                    String apiUrl = String.format("https://api.github.com/repos/%s/%s/releases/latest", repoOwner, repoName);
-                    Http.Response response = Http.get(apiUrl, "application/vnd.github+json", "UpdateChecker");
-
-                    if (response.status != 200) {
-                        plugin.getLogger().warning("quickshop | Couldn't fetch latest version.");
-                        return;
-                    }
-
-                    JsonObject release = Json.parseObject(response.body);
-                    String tag = release == null ? null : Json.string(release, "tag_name", null);
-                    String latestVersion = tag == null ? null : ChatText.strip(tag);
-
-                    if (latestVersion == null) {
-                        plugin.getLogger().warning("quickshop | Couldn't fetch latest version.");
-                        return;
-                    }
-
-                    String currentVersion = plugin.getDescription().getVersion();
-
-                    if (isVersionOutdated(currentVersion, latestVersion)) {
-                        Bukkit.getScheduler().runTask(plugin, () -> {
-                            String message = "§d§lquickshop §r§5| §aThere is a new version available!\n§c" + currentVersion + " §5-> §a" + latestVersion + "§r\n\nPlease update the plugin at §dhttps://github.com/quick-systems/minecraft-plugin§r";
-                            Bukkit.getOnlinePlayers().stream()
-                                    .filter(player -> player.hasPermission("quickshop.admin"))
-                                    .forEach(player -> player.sendMessage(message));
-                            plugin.getLogger().info(message);
-                        });
-                    }
-
-                } catch (Exception e) {
-                    plugin.getLogger().warning("quickshop | Couldn't fetch latest version: " + e.getMessage());
-                }
-            }
-        }.runTaskTimerAsynchronously(plugin, 0, checkInterval);
+    public static UpdateManager create(Plugin plugin) {
+        String version = plugin.getDescription().getVersion();
+        Logger logger = plugin.getLogger();
+        UpdateHttp http = new HttpsUpdateHttp("quickshop-update-check/" + version);
+        Path updates = plugin.getDataFolder().toPath().resolve("updates");
+        UpdateChecker checker = new UpdateChecker(version, http, logger, new UpdateDownloader(http, updates));
+        return new UpdateManager(checker, new UpdateScheduler.Daemon("quickshop-update-check"), logger);
     }
 
-    private boolean isVersionOutdated(String currentVersion, String latestVersion) {
-        int[] current = parseVersion(currentVersion);
-        int[] latest = parseVersion(latestVersion);
+    public synchronized void start(UpdateSettings newSettings) {
+        apply(newSettings, true);
+    }
 
-        int length = Math.max(current.length, latest.length);
-        for (int i = 0; i < length; i++) {
-            int curr = i < current.length ? current[i] : 0;
-            int lat = i < latest.length ? latest[i] : 0;
-            if (curr < lat) return true;
-            if (curr > lat) return false;
+    public synchronized void reload(UpdateSettings newSettings) {
+        apply(newSettings, false);
+    }
+
+    public synchronized void stop() {
+        settings = UpdateSettings.DISABLED;
+        scheduler.shutdown();
+    }
+
+    public UpdateSettings settings() {
+        return settings;
+    }
+
+    private void apply(UpdateSettings newSettings, boolean startup) {
+        scheduler.cancelAll();
+        settings = newSettings == null ? UpdateSettings.DEFAULTS : newSettings;
+        if (!settings.enabled()) return;
+        if (startup || !initialCheckScheduled) {
+            initialCheckScheduled = true;
+            scheduler.schedule(this::runCheck, 0L, 0L);
         }
-        return false;
+        if (settings.periodic()) scheduler.schedule(this::runCheck, settings.periodMillis(), settings.periodMillis());
     }
 
-    private int[] parseVersion(String version) {
-        return Arrays.stream(version.replace("v", "").split("\\."))
-                .mapToInt(part -> {
-                    try {
-                        return Integer.parseInt(part);
-                    } catch (NumberFormatException e) {
-                        return 0;
-                    }
-                })
-                .toArray();
+    void runCheck() {
+        try {
+            checker.check(settings);
+        } catch (Throwable t) {
+            logger.warning("Update check failed: " + t.getClass().getSimpleName());
+        }
     }
 }

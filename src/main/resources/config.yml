@@ -32,3 +32,17 @@ boughtMessage:
   - ''
   - '  &d&l%item%'
   - ''
+
+# Update check. Asks the official GitHub releases of quick-systems/minecraft-plugin
+# for the latest version, off the main thread, and only writes to the server
+# console. Players never see a message.
+update-check:
+  # Set to false to turn the check off. No request is made to GitHub then.
+  enabled: true
+  # Hours between checks after the one at startup. 0 checks only at startup.
+  # Any other value is kept between 1 and 720.
+  interval-hours: 24
+  # Download a newer release jar to plugins/quickshop/updates/ after verifying
+  # it. The running jar is never replaced: stop the server, swap the jar by hand
+  # and start it again to activate the update.
+  download: false
