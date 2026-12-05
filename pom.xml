@@ -16,6 +16,7 @@
          latest (1.17+ JVMs all run Java 8 classes). -->
     <maven.compiler.release>8</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <project.build.outputTimestamp>2026-12-05T00:00:00Z</project.build.outputTimestamp>
   </properties>
 
   <build>

@@ -12,6 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
@@ -22,10 +23,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up JDK 22
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '22'
+          java-version: '21'
           distribution: 'temurin'
           cache: maven
 
@@ -54,10 +55,16 @@ jobs:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: plugin-release
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
       VERSION: ${{ needs.build.outputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
 
     steps:
       - name: Download the plugin jar
@@ -66,46 +73,49 @@ jobs:
           name: quickshop-jar
           path: dist
 
-      - name: Check if release exists
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPOSITORY: ${{ github.repository }}
+      - name: Check the version and the jar
         run: |
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,3}$'; then
             echo "Unexpected version: $VERSION"
             exit 1
           fi
-          RELEASE_URL=$(curl -s \
-            -H "Authorization: token $GITHUB_TOKEN" \
-            "https://api.github.com/repos/$REPOSITORY/releases/tags/v$VERSION" \
-            | jq -r '.url')
-          if [ "$RELEASE_URL" != "null" ]; then
-            echo "Release already exists at $RELEASE_URL"
+          JAR="dist/quickshop-$VERSION.jar"
+          test -s "$JAR"
+          DECLARED=$(unzip -p "$JAR" plugin.yml | sed -n "s/^version: *'\{0,1\}\([^']*\)'\{0,1\} *$/\1/p")
+          if [ "$DECLARED" != "$VERSION" ]; then
+            echo "plugin.yml declares $DECLARED, pom.xml says $VERSION"
+            exit 1
+          fi
+          echo "JAR=$JAR" >> "$GITHUB_ENV"
+          echo "SHA256=$(sha256sum "$JAR" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: Check if the release exists
+        run: |
+          if gh release view "v$VERSION" --json tagName > /dev/null 2> release-view.err; then
+            echo "Release v$VERSION already exists, nothing to publish."
             echo "RELEASE_EXISTS=true" >> "$GITHUB_ENV"
-          else
-            echo "No existing release found for v$VERSION."
+          elif grep -qi "release not found" release-view.err; then
+            echo "No release for v$VERSION yet."
             echo "RELEASE_EXISTS=false" >> "$GITHUB_ENV"
+          else
+            cat release-view.err
+            exit 1
           fi
 
-      - name: Create GitHub Release
-        id: create_release
+      - name: Publish the release
         if: env.RELEASE_EXISTS == 'false'
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: v${{ env.VERSION }}
-          release_name: Release v${{ env.VERSION }}
-          draft: false
-          prerelease: false
+        run: |
+          gh release create "v$VERSION" "$JAR#quickshop-$VERSION.jar" \
+            --target "$GITHUB_SHA" \
+            --title "Release v$VERSION" \
+            --notes "quickshop $VERSION. SHA-256 of quickshop-$VERSION.jar: $SHA256"
 
-      - name: Upload quickshop.jar to release
+      - name: Verify the published jar
         if: env.RELEASE_EXISTS == 'false'
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: dist/quickshop-${{ env.VERSION }}.jar
-          asset_name: quickshop-${{ env.VERSION }}.jar
-          asset_content_type: application/java-archive
+        run: |
+          DIGEST=$(gh release view "v$VERSION" --json assets --jq ".assets[] | select(.name == \"quickshop-$VERSION.jar\") | .digest")
+          if [ "$DIGEST" != "sha256:$SHA256" ]; then
+            echo "Published digest $DIGEST does not match the built jar sha256:$SHA256"
+            exit 1
+          fi
+          echo "Published quickshop-$VERSION.jar with sha256:$SHA256"
