@@ -1,53 +1,65 @@
 package dev.xkotelek.quickshop.util;
 
-import com.google.gson.Gson;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
+import dev.xkotelek.quickshop.delivery.ChatText;
+import dev.xkotelek.quickshop.delivery.ClaimResult;
+import dev.xkotelek.quickshop.delivery.DeliveryEngine;
+import dev.xkotelek.quickshop.delivery.DeliveryJournal;
+import dev.xkotelek.quickshop.delivery.Http;
+import dev.xkotelek.quickshop.delivery.OrderPage;
+import dev.xkotelek.quickshop.delivery.OrderPager;
 import dev.xkotelek.quickshop.quickshop;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
-public class PurchaseManager {
-    private static final Gson GSON = new Gson();
-    private static final int TIMEOUT_MS = 10000;
+public class PurchaseManager implements DeliveryEngine.Api, DeliveryEngine.Host {
+    private static final long STOP_WAIT_MS = 2L * Http.TIMEOUT_MS + 1000L;
 
     private final quickshop plugin;
+    private final DeliveryEngine engine;
 
-    private boolean debug;
-    private String shopId;
-    private String apiKey;
-    private String serverIp;
-    private boolean deliverToOffline;
-    private boolean broadcastBought;
-    private List<String> boughtMessages;
+    private volatile boolean debug;
+    private volatile String shopId;
+    private volatile String apiKey;
+    private volatile String serverIp;
+    private volatile List<String> boughtMessages = Collections.emptyList();
 
     public PurchaseManager(quickshop plugin) {
         this.plugin = plugin;
+        File file = new File(plugin.getDataFolder(), "delivery-journal.json");
+        DeliveryJournal journal = new DeliveryJournal(file);
+        DeliveryEngine created = null;
+        try {
+            journal.load();
+            created = new DeliveryEngine(this, this, journal, new DeliveryEngine.Settings("", true, true));
+        } catch (IOException e) {
+            plugin.getLogger().severe("Could not read the delivery journal at " + file.getPath() + ": " + e.getMessage()
+                    + ". Fix or move the file and restart the server. Orders are not delivered until then.");
+        }
+        this.engine = created;
         reload();
     }
 
-    /** Re-reads config values so /quickshop reload takes effect without a restart. */
     public void reload() {
-        plugin.reloadConfig();
         debug = plugin.getConfig().getBoolean("debug");
         shopId = plugin.getConfig().getString("shopId", "");
         apiKey = plugin.getConfig().getString("apiKey", "");
         String rawIp = plugin.getConfig().getString("serverInternalIp", "");
         serverIp = rawIp == null ? "" : rawIp.trim();
-        deliverToOffline = plugin.getConfig().getBoolean("deliverToOfflinePlayers", true);
-        broadcastBought = plugin.getConfig().getBoolean("broadcastBoughtMessage", true);
-        boughtMessages = plugin.getConfig().getStringList("boughtMessage");
+        boolean deliverToOffline = plugin.getConfig().getBoolean("deliverToOfflinePlayers", true);
+        boolean broadcastBought = plugin.getConfig().getBoolean("broadcastBoughtMessage", true);
+        List<String> messages = new ArrayList<>();
+        for (String message : plugin.getConfig().getStringList("boughtMessage")) {
+            messages.add(message == null || message.isEmpty() ? "" : ChatColor.translateAlternateColorCodes('&', message));
+        }
+        boughtMessages = Collections.unmodifiableList(messages);
+        if (engine != null) engine.updateSettings(new DeliveryEngine.Settings(serverIp, deliverToOffline, broadcastBought));
     }
 
     private boolean configured() {
@@ -55,140 +67,95 @@ public class PurchaseManager {
     }
 
     public void pollOnce() {
+        if (engine == null) return;
         if (!configured()) {
-            if (debug) plugin.getLogger().warning("shopId or apiKey is not set - skipping poll.");
+            debug("shopId or apiKey is not set, skipping poll.");
             return;
         }
-
-        final JsonArray orders;
-        try {
-            String url = quickshop.API_BASE_URL + "/api/plugin/orders/undelivered?shop_id=" + enc(shopId);
-            if (serverIp != null && !serverIp.isEmpty()) url += "&ip=" + enc(serverIp);
-            JsonObject response = httpGetJson(url);
-            if (response == null) return;
-
-            if (response.has("error") && response.get("error").getAsBoolean()) {
-                if (debug) plugin.getLogger().warning("API error: " + optString(response, "message", "unknown"));
-                return;
-            }
-            orders = response.getAsJsonArray("orders");
-        } catch (Exception e) {
-            if (debug) plugin.getLogger().warning("Could not fetch orders: " + e.getMessage());
-            return;
-        }
-
-        if (orders == null || orders.size() == 0) return;
-
-        // Apply on the main thread - Bukkit calls are not thread safe.
-        Bukkit.getScheduler().runTask(plugin, () -> applyOrders(orders));
+        engine.poll();
     }
 
-    private void applyOrders(JsonArray orders) {
-        for (JsonElement element : orders) {
-            if (!element.isJsonObject()) continue;
-            JsonObject order = element.getAsJsonObject();
-
-            final String orderId = optString(order, "id", null);
-            if (orderId == null) continue;
-
-            String playerName = optString(order, "nickname", "");
-            if (playerName.isEmpty()) playerName = "unknown player";
-            final String itemName = optString(order, "product", "unknown product");
-            final String command = extractCommand(order, playerName, orderId);
-            final boolean broadcast = shouldBroadcast(order);
-
-            // Hold delivery until the player is online, if configured that way.
-            if (!deliverToOffline) {
-                Player target = Bukkit.getPlayerExact(playerName);
-                if (target == null) {
-                    if (debug) plugin.getLogger().info("Holding order " + orderId + " - " + playerName + " is offline.");
-                    continue;
-                }
-            }
-
-            final String fPlayer = playerName;
-            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                boolean ok = markAsDelivered(orderId);
-                if (!ok) return;
-                Bukkit.getScheduler().runTask(plugin, () -> {
-                    sendBoughtMessages(fPlayer, itemName, broadcast);
-                    if (command != null && !command.isEmpty()) {
-                        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command);
-                    }
-                });
-            });
-        }
+    public int replayJournal() {
+        return engine == null ? 0 : engine.replayJournal();
     }
 
-    private String extractCommand(JsonObject order, String playerName, String orderId) {
-        if (!order.has("actions")) return null;
-        String actionsRaw = order.get("actions").getAsString();
-        if (actionsRaw == null || actionsRaw.isEmpty()) return null;
-
-        try {
-            JsonArray actions = GSON.fromJson(actionsRaw, JsonArray.class);
-            for (JsonElement actionElement : actions) {
-                JsonObject action = actionElement.getAsJsonObject();
-                if (action.has("type") && "command".equalsIgnoreCase(action.get("type").getAsString())) {
-                    return action.get("command").getAsString()
-                            .replace("{{player}}", playerName)
-                            .replace("%player%", playerName);
-                }
-            }
-        } catch (Exception e) {
-            if (debug) plugin.getLogger().warning("Could not parse actions for order " + orderId);
-        }
-        return null;
+    public void stop() {
+        if (engine != null) engine.stop(STOP_WAIT_MS);
     }
 
-    /** Tells the API an order was handled. Runs off the main thread. */
-    private boolean markAsDelivered(String orderId) {
-        try {
-            String url = quickshop.API_BASE_URL + "/api/plugin/orders/complete";
-            String payload = "{\"shop_id\":\"" + shopId + "\",\"order_id\":\"" + orderId + "\"}";
-            JsonObject resp = httpPostJson(url, payload);
-            if (resp == null) return false;
-
-            if (resp.has("error") && resp.get("error").getAsBoolean()) {
-                if (debug) plugin.getLogger().warning("Could not complete order " + orderId + ": " + optString(resp, "message", "unknown"));
-                return false;
-            }
-            if (debug) plugin.getLogger().info("Order " + orderId + " marked delivered.");
-            return true;
-        } catch (Exception e) {
-            if (debug) plugin.getLogger().warning("Could not complete order " + orderId + ": " + e.getMessage());
-            return false;
-        }
+    @Override
+    public OrderPage fetch(String cursor) throws Exception {
+        return fetch(cursor, OrderPager.LIMITS[0]);
     }
 
-    private boolean shouldBroadcast(JsonObject order) {
-        for (String key : new String[]{"broadcast", "broadcast_message"}) {
-            if (order.has(key) && !order.get(key).isJsonNull()) {
-                try {
-                    return order.get(key).getAsBoolean();
-                } catch (Exception ignored) {
-                    // Not a boolean - try the next key, then the config.
-                }
-            }
-        }
-        return broadcastBought;
+    @Override
+    public OrderPage fetch(String cursor, int limit) throws Exception {
+        String url = quickshop.API_BASE_URL + "/api/plugin/orders/undelivered?shop_id=" + Http.encode(shopId) + "&limit=" + limit;
+        String ip = serverIp;
+        if (ip != null && !ip.isEmpty()) url += "&ip=" + Http.encode(ip);
+        if (cursor != null) url += "&cursor=" + Http.encode(cursor);
+        Http.Response response = Http.api("GET", url, apiKey, null, true);
+        if (response.truncated) return OrderPage.parseTruncated(response.status, response.body);
+        return OrderPage.parse(response.status, response.body);
     }
 
-    /** Sends the bought message to everyone, or only to the buyer. */
-    private void sendBoughtMessages(String playerName, String itemName, boolean broadcast) {
-        if (boughtMessages == null || boughtMessages.isEmpty()) return;
+    @Override
+    public String shop() {
+        return shopId;
+    }
 
-        Player buyer = broadcast ? null : Bukkit.getPlayerExact(playerName);
+    @Override
+    public ClaimResult claim(String orderId) throws Exception {
+        return claim(orderId, null);
+    }
+
+    @Override
+    public ClaimResult claim(String orderId, String claimToken) throws Exception {
+        return claim(null, orderId, claimToken);
+    }
+
+    @Override
+    public ClaimResult claim(String shop, String orderId, String claimToken) throws Exception {
+        String body = ClaimResult.requestBody(shop == null || shop.isEmpty() ? shopId : shop, orderId, claimToken);
+        Http.Response response = Http.api("POST", quickshop.API_BASE_URL + "/api/plugin/orders/complete", apiKey, body);
+        return ClaimResult.parse(response.status, response.body);
+    }
+
+    @Override
+    public void runMain(Runnable task) {
+        if (!plugin.isEnabled()) throw new IllegalStateException("plugin is disabled");
+        Bukkit.getScheduler().runTask(plugin, task);
+    }
+
+    @Override
+    public void runAsync(Runnable task) {
+        if (!plugin.isEnabled()) throw new IllegalStateException("plugin is disabled");
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, task);
+    }
+
+    @Override
+    public boolean isOnline(String nickname) {
+        return Bukkit.getPlayerExact(nickname) != null;
+    }
+
+    @Override
+    public boolean dispatch(String command) {
+        return Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command);
+    }
+
+    @Override
+    public void announce(String nickname, String item, boolean broadcast) {
+        List<String> messages = boughtMessages;
+        if (messages.isEmpty()) return;
+
+        Player buyer = broadcast ? null : Bukkit.getPlayerExact(nickname);
         if (!broadcast && buyer == null) {
-            if (debug) plugin.getLogger().info("Skipping the bought message - " + playerName + " is offline.");
+            debug("Skipping the bought message, " + nickname + " is offline.");
             return;
         }
 
-        for (String message : boughtMessages) {
-            String out = message == null || message.isEmpty()
-                    ? ""
-                    : ChatColor.translateAlternateColorCodes('&',
-                            message.replace("%player%", playerName).replace("%item%", itemName));
+        for (String template : messages) {
+            String out = ChatText.render(template, nickname, item);
             if (broadcast) {
                 Bukkit.broadcastMessage(out);
             } else {
@@ -197,60 +164,18 @@ public class PurchaseManager {
         }
     }
 
-    // --- HTTP helpers (JDK only, with timeouts) ---
-
-    private JsonObject httpGetJson(String url) throws Exception {
-        HttpURLConnection connection = open(url, "GET");
-        return readJson(connection);
+    @Override
+    public void info(String message) {
+        plugin.getLogger().info(message);
     }
 
-    private JsonObject httpPostJson(String url, String body) throws Exception {
-        HttpURLConnection connection = open(url, "POST");
-        connection.setDoOutput(true);
-        connection.setRequestProperty("Content-Type", "application/json");
-        try (OutputStream os = connection.getOutputStream()) {
-            os.write(body.getBytes(StandardCharsets.UTF_8));
-        }
-        return readJson(connection);
+    @Override
+    public void warn(String message) {
+        plugin.getLogger().warning(message);
     }
 
-    private HttpURLConnection open(String url, String method) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setRequestMethod(method);
-        connection.setRequestProperty("x-api-key", apiKey);
-        connection.setRequestProperty("Accept", "application/json");
-        connection.setConnectTimeout(TIMEOUT_MS);
-        connection.setReadTimeout(TIMEOUT_MS);
-        return connection;
+    @Override
+    public void debug(String message) {
+        if (debug) plugin.getLogger().info(message);
     }
-
-    private JsonObject readJson(HttpURLConnection connection) throws Exception {
-        int code = connection.getResponseCode();
-        java.io.InputStream stream = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
-        if (stream == null) return null;
-
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) sb.append(line);
-        } finally {
-            connection.disconnect();
-        }
-
-        JsonElement parsed = GSON.fromJson(sb.toString(), JsonElement.class);
-        return parsed != null && parsed.isJsonObject() ? parsed.getAsJsonObject() : null;
-    }
-
-    private static String optString(JsonObject obj, String key, String fallback) {
-        return obj.has(key) && !obj.get(key).isJsonNull() ? obj.get(key).getAsString() : fallback;
-    }
-
-    private static String enc(String value) {
-        try {
-            return URLEncoder.encode(value, "UTF-8");
-        } catch (Exception e) {
-            return value;
-        }
-    }
-
 }

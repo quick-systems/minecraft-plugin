@@ -1,0 +1,677 @@
+package dev.xkotelek.quickshop.delivery;
+
+import com.google.gson.JsonObject;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class DeliveryEngine {
+    public static final int MAX_PAGES = 10;
+    public static final int RECENT_LIMIT = 4096;
+    public static final int COMMANDS_PER_TICK = 50;
+
+    public interface Api {
+        OrderPage fetch(String cursor) throws Exception;
+
+        default OrderPage fetch(String cursor, int limit) throws Exception {
+            return fetch(cursor);
+        }
+
+        ClaimResult claim(String orderId) throws Exception;
+
+        default ClaimResult claim(String orderId, String claimToken) throws Exception {
+            return claim(orderId);
+        }
+
+        default String shop() {
+            return null;
+        }
+
+        default ClaimResult claim(String shopId, String orderId, String claimToken) throws Exception {
+            return claim(orderId, claimToken);
+        }
+    }
+
+    public interface Host {
+        void runMain(Runnable task);
+
+        void runAsync(Runnable task);
+
+        boolean isOnline(String nickname);
+
+        boolean dispatch(String command);
+
+        void announce(String nickname, String item, boolean broadcast);
+
+        void info(String message);
+
+        void warn(String message);
+
+        void debug(String message);
+    }
+
+    public static final class Settings {
+        public final String serverIp;
+        public final boolean deliverToOffline;
+        public final boolean broadcast;
+
+        public Settings(String serverIp, boolean deliverToOffline, boolean broadcast) {
+            this.serverIp = serverIp == null ? "" : serverIp.trim();
+            this.deliverToOffline = deliverToOffline;
+            this.broadcast = broadcast;
+        }
+    }
+
+    private final Api api;
+    private final Host host;
+    private final DeliveryJournal journal;
+    private volatile Settings settings;
+
+    private final AtomicBoolean polling = new AtomicBoolean(false);
+    private final AtomicBoolean stopped = new AtomicBoolean(false);
+    private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
+    private final Set<String> queued = Collections.synchronizedSet(new LinkedHashSet<String>());
+    private final Map<String, Integer> ran = new ConcurrentHashMap<>();
+    private final AtomicBoolean runnerScheduled = new AtomicBoolean(false);
+    private final AtomicInteger claiming = new AtomicInteger();
+    private final Object idle = new Object();
+    private final Set<String> recent = bounded(RECENT_LIMIT);
+    private final Set<String> reported = bounded(RECENT_LIMIT);
+    private final Set<String> failedPages = bounded(RECENT_LIMIT);
+    private final AtomicBoolean journalFullReported = new AtomicBoolean(false);
+    private final AtomicBoolean legacyReported = new AtomicBoolean(false);
+    private final AtomicBoolean legacyListReported = new AtomicBoolean(false);
+    private final AtomicBoolean legacyBlockedReported = new AtomicBoolean(false);
+    private final AtomicBoolean truncatedReported = new AtomicBoolean(false);
+    private final Set<String> forced = ConcurrentHashMap.newKeySet();
+    private final Object room = new Object();
+    private volatile String resume;
+
+    private final OrderPager.Reporter pages = new OrderPager.Reporter() {
+        @Override
+        public void failed(String cursor, int limit, Exception error, boolean retrying) {
+            String where = cursor == null ? "at the start of the queue" : "after cursor " + cursor;
+            if (retrying) {
+                reportPage(pageKey(cursor), "Could not read the order page " + where + " with " + limit + " orders ("
+                        + error.getMessage() + "), trying smaller pages.");
+            } else {
+                reportPage("stuck|" + pageKey(cursor), "Could not read the order page " + where + " (" + error.getMessage()
+                        + "). The orders after it wait for the next poll.");
+            }
+        }
+
+        @Override
+        public void recovered(String cursor) {
+            failedPages.remove(pageKey(cursor));
+            failedPages.remove("stuck|" + pageKey(cursor));
+        }
+    };
+
+    public DeliveryEngine(Api api, Host host, DeliveryJournal journal, Settings settings) {
+        this.api = api;
+        this.host = host;
+        this.journal = journal;
+        this.settings = settings;
+    }
+
+    public void updateSettings(Settings settings) {
+        this.settings = settings;
+    }
+
+    public boolean isPolling() {
+        return polling.get();
+    }
+
+    public boolean isInFlight(String orderId) {
+        return inFlight.contains(orderId);
+    }
+
+    public int claimsInFlight() {
+        return claiming.get();
+    }
+
+    public void stop() {
+        stop(0);
+    }
+
+    public void stop(long waitMs) {
+        stopped.set(true);
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0, waitMs));
+        synchronized (idle) {
+            while (claiming.get() > 0) {
+                long left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                if (left <= 0) break;
+                try {
+                    idle.wait(left);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        journal.close();
+    }
+
+    public boolean poll() {
+        if (stopped.get()) return false;
+        if (!polling.compareAndSet(false, true)) {
+            host.debug("The previous poll is still running, skipping this one.");
+            return false;
+        }
+        boolean handedOff = false;
+        try {
+            requeueJournal(true);
+            OrderPager.Batch batch = OrderPager.collect(api::fetch, MAX_PAGES, resume, pages);
+            resume = batch.failure == null ? batch.resume : null;
+            reportLegacy(batch);
+            final List<JsonObject> fresh = new ArrayList<>();
+            for (JsonObject order : batch.orders) {
+                String id = Json.string(order, "id", null);
+                if (id != null && !known(id)) fresh.add(order);
+            }
+            final boolean legacyFull = batch.legacy && fresh.size() == batch.orders.size()
+                    && (batch.truncated || batch.orders.size() >= OrderPager.LIMITS[0]);
+            if (!fresh.isEmpty() && !stopped.get()) {
+                host.runMain(() -> {
+                    try {
+                        apply(fresh, legacyFull);
+                    } finally {
+                        polling.set(false);
+                    }
+                });
+                handedOff = true;
+            }
+        } catch (Exception e) {
+            host.debug("Could not fetch orders: " + e.getMessage());
+        } finally {
+            if (!handedOff) polling.set(false);
+        }
+        return true;
+    }
+
+    private void reportLegacy(OrderPager.Batch batch) {
+        if (batch.legacy && legacyListReported.compareAndSet(false, true)) {
+            host.warn("quickshop sent the order list without a cursor, so it runs an older version. It lists only the oldest "
+                    + OrderPager.LIMITS[0] + " undelivered orders, so orders this plugin cannot deliver can hide newer ones until quickshop is updated.");
+        }
+        if (!batch.truncated) {
+            truncatedReported.set(false);
+            return;
+        }
+        if (!truncatedReported.compareAndSet(false, true)) return;
+        if (batch.orders.isEmpty()) {
+            host.warn("The oldest undelivered order from quickshop is larger than " + Http.MAX_BODY_BYTES + " bytes on its own and cannot be read."
+                    + " Deliver it by hand and mark it delivered in quickshop, or update quickshop. Newer orders wait behind it.");
+        } else {
+            host.warn("The order list from quickshop is larger than " + Http.MAX_BODY_BYTES + " bytes because quickshop runs an older version without page limits. Only the first "
+                    + batch.orders.size() + " orders were read, the others wait until these are delivered.");
+        }
+    }
+
+    private static String pageKey(String cursor) {
+        return cursor == null ? "start" : "cursor|" + cursor;
+    }
+
+    private void reportPage(String key, String message) {
+        if (failedPages.add(key)) {
+            host.warn(message);
+        } else {
+            host.debug(message);
+        }
+    }
+
+    private boolean known(String id) {
+        return inFlight.contains(id) || recent.contains(id) || journal.contains(id);
+    }
+
+    private void apply(List<JsonObject> orders, boolean legacyFull) {
+        Settings current = settings;
+        int blocked = 0;
+        for (JsonObject raw : orders) {
+            if (stopped.get()) return;
+            String id = Json.string(raw, "id", null);
+            try {
+                if (id == null || known(id)) continue;
+                DeliveryJournal.Entry order = prepare(id, raw, current);
+                if (order == null) {
+                    blocked++;
+                    continue;
+                }
+                if (!current.deliverToOffline && !host.isOnline(order.nickname)) {
+                    host.debug("Holding order " + id + ", " + order.nickname + " is offline.");
+                    blocked++;
+                    continue;
+                }
+                if (occupied() >= DeliveryJournal.MAX_ENTRIES) {
+                    if (!makeRoom(order)) journalFull();
+                    return;
+                }
+                inFlight.add(id);
+                try {
+                    host.runAsync(() -> claimFresh(order));
+                } catch (RuntimeException e) {
+                    inFlight.remove(id);
+                    throw e;
+                }
+            } catch (RuntimeException e) {
+                host.warn("Could not process order " + id + ": " + e);
+            }
+        }
+        if (!legacyFull || blocked < orders.size()) {
+            legacyBlockedReported.set(false);
+        } else if (legacyBlockedReported.compareAndSet(false, true)) {
+            host.warn("quickshop runs an older version that lists only the oldest undelivered orders, and none of the " + orders.size()
+                    + " it sent can be delivered now (they are skipped or their buyers are offline). Newer orders stay hidden until quickshop is updated or these orders are delivered by hand.");
+        }
+    }
+
+    private int occupied() {
+        Set<String> busy = new HashSet<>(inFlight);
+        int total = busy.size();
+        for (DeliveryJournal.Entry entry : journal.entries()) {
+            if (!busy.contains(entry.id)) total++;
+        }
+        return total;
+    }
+
+    private boolean makeRoom(DeliveryJournal.Entry order) {
+        synchronized (room) {
+            Set<String> listed = new HashSet<>();
+            List<DeliveryJournal.Entry> parked = new ArrayList<>();
+            for (DeliveryJournal.Entry entry : journal.entries()) {
+                if (entry.state != DeliveryJournal.State.READY || inFlight.contains(entry.id)) return false;
+                listed.add(entry.id);
+                parked.add(entry);
+            }
+            for (String id : new ArrayList<>(inFlight)) {
+                if (!id.equals(order.id) && !listed.contains(id)) return false;
+            }
+            List<Long> kept = new ArrayList<>();
+            for (DeliveryJournal.Entry entry : parked) kept.add(DeliveryJournal.bytes(entry));
+            kept.add(DeliveryJournal.bytes(order));
+            int release = 0;
+            while (kept.size() > DeliveryJournal.MAX_ENTRIES || DeliveryJournal.journalBytes(kept) > DeliveryJournal.MAX_BYTES) {
+                if (release >= parked.size()) return false;
+                kept.remove(0);
+                release++;
+            }
+            for (int i = 0; i < release; i++) {
+                if (!releaseHeld(parked.get(i))) return false;
+            }
+            return true;
+        }
+    }
+
+    private boolean releaseHeld(DeliveryJournal.Entry entry) {
+        if (!inFlight.add(entry.id)) return false;
+        forced.add(entry.id);
+        host.warn("The delivery journal is full of orders held for offline buyers. Order " + entry.id
+                + (entry.nickname == null ? "" : " for " + entry.nickname) + " is delivered now so that new orders are not blocked.");
+        if (enqueue(entry.id)) return true;
+        forced.remove(entry.id);
+        inFlight.remove(entry.id);
+        return false;
+    }
+
+    private void journalFull() {
+        if (journalFullReported.compareAndSet(false, true)) {
+            host.warn("The delivery journal is full, new orders wait until it drains.");
+        }
+    }
+
+    private DeliveryJournal.Entry prepare(String id, JsonObject raw, Settings current) {
+        String server = Json.string(raw, "server", "");
+        if (!current.serverIp.isEmpty() && !server.isEmpty() && !server.equals(current.serverIp)) {
+            reportOnce(id, "Order " + id + " is routed to server " + server + ", not " + current.serverIp + ". Skipping it.");
+            return null;
+        }
+        if (Json.isTrue(raw, "oversized")) {
+            reportOnce(id, "Order " + id + " is too large for the plugin API. It is left undelivered, deliver it by hand.");
+            return null;
+        }
+        String nickname = Json.string(raw, "nickname", "");
+        if (!Nicknames.isValid(nickname)) {
+            reportOnce(id, "Order " + id + " has an invalid or missing nickname. It is left undelivered.");
+            return null;
+        }
+        List<String> commands;
+        try {
+            commands = OrderCommands.extract(raw.get("actions"), nickname);
+        } catch (OrderCommands.InvalidOrderException e) {
+            reportOnce(id, "Order " + id + " has unreadable actions (" + e.getMessage() + "). It is left undelivered.");
+            return null;
+        }
+        String item = Json.string(raw, "product", "unknown product");
+        DeliveryJournal.Entry entry = new DeliveryJournal.Entry(id, DeliveryJournal.State.PENDING, UUID.randomUUID().toString(), nickname, item,
+                broadcastFor(raw, current.broadcast), commands, 0, api.shop());
+        if (!DeliveryJournal.fits(entry)) {
+            reportOnce(id, "Order " + id + " is too large for the delivery journal (" + DeliveryJournal.MAX_BYTES + " bytes). It is left undelivered, deliver it by hand.");
+            return null;
+        }
+        return entry;
+    }
+
+    private static boolean broadcastFor(JsonObject raw, boolean fallback) {
+        for (String key : new String[]{"broadcast", "broadcast_message"}) {
+            Boolean value = Json.bool(raw, key);
+            if (value != null) return value;
+        }
+        return fallback;
+    }
+
+    private void reportOnce(String id, String message) {
+        if (reported.add(id)) host.warn(message);
+    }
+
+    private void claimFresh(DeliveryJournal.Entry order) {
+        claiming.incrementAndGet();
+        boolean handedOff = false;
+        try {
+            if (stopped.get()) return;
+            DeliveryJournal.Entry stored;
+            try {
+                stored = journal.addPending(order);
+            } catch (DeliveryJournal.FullException e) {
+                if (!makeRoom(order)) journalFull();
+                return;
+            } catch (IOException e) {
+                host.warn("Could not write order " + order.id + " to the delivery journal, it is not claimed: " + e.getMessage());
+                return;
+            }
+            if (stored == null) return;
+            journalFullReported.set(false);
+            handedOff = stored.state == DeliveryJournal.State.READY ? enqueue(stored.id) : settle(stored);
+        } finally {
+            if (!handedOff) inFlight.remove(order.id);
+            claimDone();
+        }
+    }
+
+    private void retryPending(DeliveryJournal.Entry entry) {
+        claiming.incrementAndGet();
+        boolean handedOff = false;
+        try {
+            if (stopped.get()) return;
+            host.debug("Retrying the claim of order " + entry.id + " from the delivery journal.");
+            handedOff = settle(entry);
+        } finally {
+            if (!handedOff) inFlight.remove(entry.id);
+            claimDone();
+        }
+    }
+
+    private void claimDone() {
+        if (claiming.decrementAndGet() == 0) {
+            synchronized (idle) {
+                idle.notifyAll();
+            }
+        }
+    }
+
+    private boolean settle(DeliveryJournal.Entry entry) {
+        ClaimResult result;
+        try {
+            result = api.claim(entry.shop, entry.id, entry.token);
+        } catch (Exception e) {
+            unconfirmed(entry.id, e.getMessage());
+            return false;
+        }
+        if (!result.settled()) {
+            unconfirmed(entry.id, result.message());
+            return false;
+        }
+        if (result.outcome() == ClaimResult.Outcome.ALREADY_DELIVERED) {
+            recent.add(entry.id);
+            forget(entry.id);
+            host.debug("Order " + entry.id + " was already delivered elsewhere, skipping it.");
+            return false;
+        }
+        if (!result.claimed()) {
+            host.warn("Order " + entry.id + " was not claimed: " + result.message());
+            forget(entry.id);
+            recent.remove(entry.id);
+            return false;
+        }
+        if (result.legacy() && legacyReported.compareAndSet(false, true)) {
+            host.warn("quickshop confirmed the claim of order " + entry.id + " without a claim token, so it runs an older version."
+                    + " Orders are delivered, but until quickshop is updated two servers that poll the same shop may both run an order.");
+        }
+        recent.add(entry.id);
+        try {
+            journal.markReady(entry.id);
+        } catch (IOException e) {
+            host.warn("Order " + entry.id + " is claimed but the delivery journal could not record it, the claim is retried with the same token: " + e.getMessage());
+            return false;
+        }
+        return enqueue(entry.id);
+    }
+
+    private void unconfirmed(String id, String reason) {
+        String message = "The claim of order " + id + " is unconfirmed (" + reason + "). It stays in the delivery journal and is retried with the same claim token.";
+        if (reported.add("unconfirmed|" + id)) {
+            host.warn(message);
+        } else {
+            host.debug(message);
+        }
+    }
+
+    private boolean enqueue(String id) {
+        queued.add(id);
+        try {
+            scheduleRunner();
+            return true;
+        } catch (RuntimeException e) {
+            queued.remove(id);
+            host.warn("Order " + id + " is claimed but could not be scheduled, it stays in the delivery journal: " + e);
+            return false;
+        }
+    }
+
+    private void scheduleRunner() {
+        if (!runnerScheduled.compareAndSet(false, true)) return;
+        try {
+            host.runMain(this::runQueued);
+        } catch (RuntimeException e) {
+            runnerScheduled.set(false);
+            throw e;
+        }
+    }
+
+    private String firstQueued() {
+        synchronized (queued) {
+            Iterator<String> it = queued.iterator();
+            return it.hasNext() ? it.next() : null;
+        }
+    }
+
+    private void release(String id) {
+        ran.remove(id);
+        queued.remove(id);
+        forced.remove(id);
+        inFlight.remove(id);
+    }
+
+    private void dropQueued() {
+        synchronized (queued) {
+            for (String id : queued) {
+                ran.remove(id);
+                forced.remove(id);
+                inFlight.remove(id);
+            }
+            queued.clear();
+        }
+    }
+
+    private static boolean held(DeliveryJournal.Entry entry, Settings current) {
+        return !current.deliverToOffline && entry.nickname != null && !entry.nickname.isEmpty() && entry.done == 0;
+    }
+
+    private boolean waiting(DeliveryJournal.Entry entry, Settings current) {
+        return held(entry, current) && !host.isOnline(entry.nickname);
+    }
+
+    private void runQueued() {
+        runnerScheduled.set(false);
+        Settings current = settings;
+        int budget = COMMANDS_PER_TICK;
+        List<DeliveryJournal.Entry> finished = new ArrayList<>();
+        try {
+            while (budget > 0 && !stopped.get()) {
+                String id = firstQueued();
+                if (id == null) break;
+                DeliveryJournal.Entry entry = journal.get(id);
+                if (entry == null || entry.state != DeliveryJournal.State.READY) {
+                    release(id);
+                    continue;
+                }
+                Integer already = ran.get(id);
+                int done = Math.max(entry.done, already == null ? 0 : already);
+                if (done == 0 && !forced.contains(id) && waiting(entry, current)) {
+                    host.debug("Order " + id + " waits until " + entry.nickname + " is online.");
+                    release(id);
+                    continue;
+                }
+                if (entry.nickname == null && !current.deliverToOffline) {
+                    reportOnce(id, "Order " + id + " in the delivery journal has no nickname (written by an older version), it runs without the online check.");
+                }
+                int total = entry.commands.size();
+                int start = done;
+                while (done < total && budget > 0 && !stopped.get()) {
+                    runCommand(id, done, entry.commands);
+                    done++;
+                    budget--;
+                    ran.put(id, done);
+                    checkpoint(id, done);
+                }
+                if (done < total) break;
+                if (done == start) budget--;
+                queued.remove(id);
+                finished.add(entry);
+            }
+        } finally {
+            finish(finished);
+        }
+        if (stopped.get() || queued.isEmpty()) return;
+        try {
+            scheduleRunner();
+        } catch (RuntimeException e) {
+            host.warn("Could not schedule the next delivery step, the remaining orders stay in the delivery journal: " + e);
+            dropQueued();
+        }
+    }
+
+    private void runCommand(String id, int index, List<String> commands) {
+        String command = commands.get(index);
+        String label = "Command " + (index + 1) + "/" + commands.size() + " of order " + id;
+        try {
+            if (!host.dispatch(command)) host.warn(label + " failed: " + command);
+        } catch (RuntimeException e) {
+            host.warn(label + " threw " + e + ": " + command);
+        }
+    }
+
+    private void checkpoint(String id, int done) {
+        try {
+            journal.progress(id, done);
+        } catch (IOException e) {
+            reportOnce("progress|" + id, "Could not record the progress of order " + id + " in the delivery journal, a restart may run its finished commands again: " + e.getMessage());
+        }
+    }
+
+    private void finish(List<DeliveryJournal.Entry> finished) {
+        if (finished.isEmpty()) return;
+        List<String> ids = new ArrayList<>();
+        for (DeliveryJournal.Entry entry : finished) {
+            host.debug("Order " + entry.id + " delivered (" + entry.commands.size() + " commands).");
+            if (entry.nickname != null && !entry.nickname.isEmpty()) {
+                try {
+                    host.announce(entry.nickname, entry.product == null ? "unknown product" : entry.product, entry.broadcast);
+                } catch (RuntimeException e) {
+                    host.warn("Could not send the bought message for order " + entry.id + ": " + e);
+                }
+            }
+            ids.add(entry.id);
+        }
+        try {
+            journal.removeAll(ids);
+        } catch (IOException e) {
+            host.warn("Could not remove " + ids.size() + " delivered orders from the delivery journal, they may run again on the next start: " + e.getMessage());
+        }
+        for (String id : ids) release(id);
+    }
+
+    private void forget(String id) {
+        try {
+            journal.remove(id);
+        } catch (IOException e) {
+            host.warn("Could not remove order " + id + " from the delivery journal, it may run again on the next start: " + e.getMessage());
+        }
+    }
+
+    private int requeueJournal(boolean schedule) {
+        Settings current = settings;
+        int ready = 0;
+        for (DeliveryJournal.Entry entry : journal.entries()) {
+            if (stopped.get()) break;
+            if (!inFlight.add(entry.id)) continue;
+            recent.add(entry.id);
+            if (entry.state == DeliveryJournal.State.PENDING) {
+                try {
+                    host.runAsync(() -> retryPending(entry));
+                } catch (RuntimeException e) {
+                    inFlight.remove(entry.id);
+                    host.debug("Could not retry the claim of order " + entry.id + ": " + e);
+                }
+                continue;
+            }
+            if (waiting(entry, current)) {
+                inFlight.remove(entry.id);
+                if (reported.add("hold|" + entry.id)) {
+                    host.info("Order " + entry.id + " from the delivery journal waits until " + entry.nickname + " is online.");
+                }
+                continue;
+            }
+            host.info("Delivering order " + entry.id + " left in the delivery journal (" + entry.commands.size() + " commands"
+                    + (entry.done > 0 ? ", " + entry.done + " already ran" : "") + ").");
+            queued.add(entry.id);
+            ready++;
+        }
+        if (schedule && ready > 0) {
+            try {
+                scheduleRunner();
+            } catch (RuntimeException e) {
+                host.debug("Could not schedule the delivery journal: " + e);
+                dropQueued();
+            }
+        }
+        return ready;
+    }
+
+    public int replayJournal() {
+        int ready = requeueJournal(false);
+        if (ready > 0) runQueued();
+        return ready;
+    }
+
+    private static Set<String> bounded(final int limit) {
+        return Collections.synchronizedSet(Collections.newSetFromMap(new LinkedHashMap<String, Boolean>() {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                return size() > limit;
+            }
+        }));
+    }
+}

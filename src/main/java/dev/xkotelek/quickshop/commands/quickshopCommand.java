@@ -1,17 +1,13 @@
 package dev.xkotelek.quickshop.commands;
 
+import com.google.gson.JsonObject;
+import dev.xkotelek.quickshop.delivery.Http;
+import dev.xkotelek.quickshop.delivery.Json;
 import dev.xkotelek.quickshop.quickshop;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
-
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 
 public class quickshopCommand implements CommandExecutor {
 
@@ -41,7 +37,7 @@ public class quickshopCommand implements CommandExecutor {
                 sender.sendMessage(PREFIX + "§cYou don't have permission to do that!");
                 return true;
             }
-            plugin.getPurchaseManager().reload();
+            plugin.reloadPlugin();
             sender.sendMessage(PREFIX + "The config has been reloaded.");
             return true;
         }
@@ -68,51 +64,26 @@ public class quickshopCommand implements CommandExecutor {
             return;
         }
 
-        final String url = quickshop.API_BASE_URL + "/api/plugin/test?shop_id=" + encode(shopId);
+        final String url = quickshop.API_BASE_URL + "/api/plugin/test?shop_id=" + Http.encode(shopId);
         final String key = apiKey;
 
-        // Off the main thread; results are sent back on it.
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             String message;
             try {
-                HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-                connection.setRequestMethod("GET");
-                connection.setRequestProperty("x-api-key", key);
-                connection.setRequestProperty("Accept", "application/json");
-                connection.setConnectTimeout(10000);
-                connection.setReadTimeout(10000);
-
-                int code = connection.getResponseCode();
-                java.io.InputStream stream = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
-
-                StringBuilder sb = new StringBuilder();
-                if (stream != null) {
-                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-                        String line;
-                        while ((line = reader.readLine()) != null) sb.append(line);
-                    }
-                }
-                connection.disconnect();
-
-                if (code >= 200 && code < 300 && sb.toString().contains("\"error\":false")) {
+                Http.Response response = Http.api("GET", url, key, null);
+                JsonObject body = Json.parseObject(response.body);
+                if (response.ok() && body != null && Json.isFalse(body, "error")) {
                     message = PREFIX + "§aConnected to the API successfully.";
                 } else {
                     message = PREFIX + "§cCouldn't connect. Check your shopId and apiKey.";
                 }
             } catch (Exception e) {
-                message = PREFIX + "§cError while testing the API: " + e.getMessage();
+                plugin.getLogger().warning("API test failed: " + e.getMessage());
+                message = PREFIX + "§cError while testing the API. See the console for details.";
             }
 
             final String result = message;
             Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(result));
         });
-    }
-
-    private static String encode(String value) {
-        try {
-            return URLEncoder.encode(value, "UTF-8");
-        } catch (Exception e) {
-            return value;
-        }
     }
 }
