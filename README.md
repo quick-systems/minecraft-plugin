@@ -182,6 +182,11 @@ delivered, no waiting order is released and new orders wait on quickshop until
 the journal drains. An order that is larger than the whole journal on its own is
 never claimed and never releases a waiting order; it is logged once and stays
 undelivered, so deliver it by hand.
+Before the first command of an order that waited in the journal (for its buyer,
+for room, or across a restart) runs, the plugin sends the claim again with the
+same claim token. Only when quickshop still confirms it do the commands run. A
+refunded or disputed order is dropped from the journal with a warning instead,
+and an order quickshop cannot be reached for keeps waiting until it can.
 On a stop or a reload the plugin waits up to 21 seconds for claims that are
 still running, and an instance that has been stopped never writes the journal
 again. Do not edit the file while the server is running. If it cannot be read

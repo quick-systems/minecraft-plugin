@@ -97,6 +97,7 @@ public final class DeliveryEngine {
     private final AtomicBoolean legacyBlockedReported = new AtomicBoolean(false);
     private final AtomicBoolean truncatedReported = new AtomicBoolean(false);
     private final Set<String> forced = ConcurrentHashMap.newKeySet();
+    private final Set<String> confirmed = ConcurrentHashMap.newKeySet();
     private final Object room = new Object();
     private volatile String resume;
 
@@ -456,7 +457,76 @@ public final class DeliveryEngine {
             host.warn("Order " + entry.id + " is claimed but the delivery journal could not record it, the claim is retried with the same token: " + e.getMessage());
             return false;
         }
-        return enqueue(entry.id);
+        confirmed.add(entry.id);
+        if (enqueue(entry.id)) return true;
+        confirmed.remove(entry.id);
+        return false;
+    }
+
+    private void reconfirm(DeliveryJournal.Entry entry, boolean force) {
+        claiming.incrementAndGet();
+        boolean handedOff = false;
+        try {
+            if (stopped.get()) return;
+            handedOff = recheck(entry, force);
+        } finally {
+            if (!handedOff) inFlight.remove(entry.id);
+            claimDone();
+        }
+    }
+
+    private boolean recheck(DeliveryJournal.Entry entry, boolean force) {
+        ClaimResult result;
+        try {
+            result = api.claim(entry.shop, entry.id, entry.token);
+        } catch (Exception e) {
+            unrechecked(entry.id, e.getMessage());
+            return false;
+        }
+        if (!result.settled()) {
+            unrechecked(entry.id, result.message());
+            return false;
+        }
+        reported.remove("recheck|" + entry.id);
+        if (result.outcome() == ClaimResult.Outcome.ALREADY_DELIVERED) {
+            recent.add(entry.id);
+            forget(entry.id);
+            host.warn("Order " + entry.id + " waited in the delivery journal, but quickshop now says another claim delivered it, so its commands do not run here."
+                    + " If nobody delivered it, deliver it by hand.");
+            return false;
+        }
+        if (!result.claimed()) {
+            recent.remove(entry.id);
+            forget(entry.id);
+            host.warn("Order " + entry.id + " waited in the delivery journal, but quickshop no longer confirms it (" + result.message()
+                    + "), so it is cancelled and its commands do not run.");
+            return false;
+        }
+        confirmed.add(entry.id);
+        if (force) forced.add(entry.id);
+        if (enqueue(entry.id)) return true;
+        confirmed.remove(entry.id);
+        forced.remove(entry.id);
+        return false;
+    }
+
+    private void recheckLater(DeliveryJournal.Entry entry, boolean force) {
+        if (!inFlight.add(entry.id)) return;
+        try {
+            host.runAsync(() -> reconfirm(entry, force));
+        } catch (RuntimeException e) {
+            inFlight.remove(entry.id);
+            host.debug("Could not confirm order " + entry.id + " with quickshop: " + e);
+        }
+    }
+
+    private void unrechecked(String id, String reason) {
+        String message = "Order " + id + " waits in the delivery journal until quickshop confirms it is still paid (" + reason + "). Its commands do not run before that.";
+        if (reported.add("recheck|" + id)) {
+            host.warn(message);
+        } else {
+            host.debug(message);
+        }
     }
 
     private void unconfirmed(String id, String reason) {
@@ -501,6 +571,7 @@ public final class DeliveryEngine {
         ran.remove(id);
         queued.remove(id);
         forced.remove(id);
+        confirmed.remove(id);
         inFlight.remove(id);
     }
 
@@ -509,6 +580,7 @@ public final class DeliveryEngine {
             for (String id : queued) {
                 ran.remove(id);
                 forced.remove(id);
+                confirmed.remove(id);
                 inFlight.remove(id);
             }
             queued.clear();
@@ -517,6 +589,10 @@ public final class DeliveryEngine {
 
     private static boolean held(DeliveryJournal.Entry entry, Settings current) {
         return !current.deliverToOffline && entry.nickname != null && !entry.nickname.isEmpty() && entry.done == 0;
+    }
+
+    private boolean unconfirmedHold(DeliveryJournal.Entry entry, int done) {
+        return done == 0 && entry.token != null && !confirmed.contains(entry.id);
     }
 
     private boolean waiting(DeliveryJournal.Entry entry, Settings current) {
@@ -542,6 +618,12 @@ public final class DeliveryEngine {
                 if (done == 0 && !forced.contains(id) && waiting(entry, current)) {
                     host.debug("Order " + id + " waits until " + entry.nickname + " is online.");
                     release(id);
+                    continue;
+                }
+                if (unconfirmedHold(entry, done)) {
+                    boolean force = forced.contains(id);
+                    release(id);
+                    recheckLater(entry, force);
                     continue;
                 }
                 if (entry.nickname == null && !current.deliverToOffline) {
@@ -641,6 +723,16 @@ public final class DeliveryEngine {
                 inFlight.remove(entry.id);
                 if (reported.add("hold|" + entry.id)) {
                     host.info("Order " + entry.id + " from the delivery journal waits until " + entry.nickname + " is online.");
+                }
+                continue;
+            }
+            if (unconfirmedHold(entry, entry.done)) {
+                host.info("Confirming order " + entry.id + " left in the delivery journal with quickshop before its " + entry.commands.size() + " commands run.");
+                try {
+                    host.runAsync(() -> reconfirm(entry, false));
+                } catch (RuntimeException e) {
+                    inFlight.remove(entry.id);
+                    host.debug("Could not confirm order " + entry.id + " with quickshop: " + e);
                 }
                 continue;
             }
