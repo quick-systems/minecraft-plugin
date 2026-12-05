@@ -1,7 +1,9 @@
 package dev.xkotelek.quickshop.util;
 
 import dev.xkotelek.quickshop.quickshop;
+import dev.xkotelek.quickshop.update.UpdateSettings;
 import org.bukkit.Bukkit;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -68,6 +70,10 @@ public class ConfigManager {
             modified = true;
         }
 
+        if (fixUpdateCheck(config)) {
+            modified = true;
+        }
+
         if(modified) {
             Bukkit.getLogger().info("quickshop | Modifying config with default values...");
             plugin.saveConfig();
@@ -76,6 +82,29 @@ public class ConfigManager {
         } else {
             Bukkit.getLogger().info("quickshop | Config is already up-to-date.");
         }
+    }
+
+    public static boolean fixUpdateCheck(ConfigurationSection config) {
+        boolean modified = false;
+
+        if (!config.isSet(UpdateSettings.ENABLED_PATH) || !(config.get(UpdateSettings.ENABLED_PATH) instanceof Boolean)) {
+            config.set(UpdateSettings.ENABLED_PATH, UpdateSettings.DEFAULT_ENABLED);
+            modified = true;
+        }
+
+        Object interval = config.isSet(UpdateSettings.INTERVAL_PATH) ? config.get(UpdateSettings.INTERVAL_PATH) : null;
+        double hours = interval instanceof Number ? ((Number) interval).doubleValue() : -1;
+        if (Double.isNaN(hours) || hours < 0) {
+            config.set(UpdateSettings.INTERVAL_PATH, UpdateSettings.DEFAULT_INTERVAL_HOURS);
+            modified = true;
+        }
+
+        if (!config.isSet(UpdateSettings.DOWNLOAD_PATH) || !(config.get(UpdateSettings.DOWNLOAD_PATH) instanceof Boolean)) {
+            config.set(UpdateSettings.DOWNLOAD_PATH, UpdateSettings.DEFAULT_DOWNLOAD);
+            modified = true;
+        }
+
+        return modified;
     }
 
 }

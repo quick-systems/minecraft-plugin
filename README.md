@@ -74,6 +74,9 @@ the separate release job, which publishes the jar built for that push.
 | `broadcastBoughtMessage` | Announce the sale to everyone, or only to the buyer | default `true` |
 | `boughtMessage` | The lines sent on a sale | supports `%player%` and `%item%`, colour codes come from the template only |
 | `debug` | Verbose logging | `false` |
+| `update-check.enabled` | Check GitHub for a newer release | default `true` |
+| `update-check.interval-hours` | Hours between checks, `0` checks only at startup | default `24`, kept between 1 and 720 |
+| `update-check.download` | Download and verify a newer jar to `plugins/quickshop/updates/` | default `false` |
 
 Product commands use `{player}` as the placeholder, like the quickshop
 dashboard, for example `lp user {player} parent add vip`. `{{player}}` and
@@ -193,6 +196,55 @@ again. Do not edit the file while the server is running. If it cannot be read
 or holds more than it allows, the plugin logs an error, leaves the file as it
 is and delivers nothing until the file is fixed or moved away.
 
+## Update check
+
+Shortly after the server starts, and then every `interval-hours`, the plugin
+asks the official GitHub releases of
+[quick-systems/minecraft-plugin](https://github.com/quick-systems/minecraft-plugin/releases)
+for the latest release (`releases/latest`, so drafts and pre-releases never
+count). The request runs on its own background thread with short timeouts, so
+a slow or unreachable GitHub never holds up the server. A failed check logs one
+short warning and is tried again at the next interval.
+
+The result only goes to the server console. Players never get a message.
+
+- Up to date: one line such as `quickshop is up to date (installed 1.6, latest release 1.6).`
+- Update available: the installed version, the latest version and the release
+  link. This is logged once per new version for as long as the server runs, so
+  later checks stay quiet until an even newer release appears.
+
+Versions compare part by part, so `1.10` is newer than `1.9`, `v1.6` equals
+`1.6` and `1.6` equals `1.6.0`. A suffix marks a pre-release that sorts below its
+release: `1.7.0-beta` is newer than `1.6` but older than `1.7.0`.
+
+```yaml
+update-check:
+  enabled: true
+  interval-hours: 24
+  download: false
+```
+
+`enabled: false` turns the check off and no request is made to GitHub at all.
+`interval-hours: 0` checks only at startup. Missing keys are added with these
+defaults on the next start or `/quickshop reload`.
+
+### Optional download
+
+With `download: true` the plugin also downloads `quickshop-<version>.jar` from
+that same official release. Downloads only follow `https` links on
+`github.com`, `api.github.com`, `objects.githubusercontent.com` and
+`release-assets.githubusercontent.com`, and are capped at 10 MB. Before the file
+is kept, the plugin checks that its size and SHA-256 digest match the release
+(when GitHub lists a digest), that it is a readable jar and that its
+`plugin.yml` names `quickshop` with the release version. It is written to a
+`.part` file first and then moved to
+`plugins/quickshop/updates/quickshop-<version>.jar`. A file that is already
+there and verifies is not downloaded again.
+
+The running jar is never touched and the Bukkit `update` folder is not used. To
+activate the update, stop the server, replace the quickshop jar in `plugins/`
+with the downloaded file and start the server again.
+
 ## Deploying an update
 
 Deploy quickshop first and release the plugin jar after it. The release job
@@ -221,7 +273,7 @@ warning once when it detects one (an order list without `next_cursor`):
 | `/quickshop help \| test \| reload` | alias `/qs` |
 | `quickshop.test` | test the API connection, default op |
 | `quickshop.reload` | reload the config, default op |
-| `quickshop.admin` | both of the above plus update notices, default op |
+| `quickshop.admin` | both of the above, default op |
 
 ## Verify
 
