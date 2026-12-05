@@ -240,8 +240,10 @@ class DeliveryEngineTest {
         DeliveryJournal reopened = new DeliveryJournal(file);
         reopened.load();
         FakeHost restarted = new FakeHost();
-        DeliveryEngine next = engine(new FakeShop(), restarted, reopened, true);
-        assertEquals(1, next.replayJournal());
+        DeliveryEngine next = engine(shop, restarted, reopened, true);
+        assertEquals(0, next.replayJournal());
+        assertEquals(Collections.emptyList(), restarted.dispatched);
+        restarted.drain();
         assertEquals(Arrays.asList("give Steve diamond", "lp user Steve parent add vip"), restarted.dispatched);
         assertEquals(1, restarted.infos.stream().filter(m -> m.contains("order_1")).count());
 

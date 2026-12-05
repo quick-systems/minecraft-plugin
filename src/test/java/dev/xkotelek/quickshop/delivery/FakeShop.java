@@ -5,9 +5,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 final class FakeShop implements DeliveryEngine.Api {
@@ -19,6 +21,8 @@ final class FakeShop implements DeliveryEngine.Api {
     final Map<String, String> tokens = new LinkedHashMap<>();
     final List<Integer> limits = new ArrayList<>();
     int pageSize = 50;
+    final Set<String> refunded = new HashSet<>();
+    final Set<String> disputed = new HashSet<>();
     boolean legacyComplete = false;
 
     static JsonObject order(String id, String nickname, String... commands) {
@@ -59,7 +63,7 @@ final class FakeShop implements DeliveryEngine.Api {
         boolean started = cursor == null;
         String last = null;
         for (Map.Entry<String, JsonObject> entry : orders.entrySet()) {
-            if (delivered.get(entry.getKey())) continue;
+            if (delivered.get(entry.getKey()) || refunded.contains(entry.getKey()) || disputed.contains(entry.getKey())) continue;
             if (!started) {
                 if (entry.getKey().equals(cursor)) started = true;
                 continue;
@@ -80,6 +84,16 @@ final class FakeShop implements DeliveryEngine.Api {
     public synchronized ClaimResult claim(String orderId, String claimToken) {
         claims.incrementAndGet();
         if (!delivered.containsKey(orderId)) return ClaimResult.parse(404, "{\"error\":true,\"message\":\"Order not found\"}");
+        if (refunded.contains(orderId)) {
+            return ClaimResult.parse(409, "{\"error\":true,\"refunded\":true,\"message\":\"Order was refunded\"}");
+        }
+        if (disputed.contains(orderId) && !legacyComplete) {
+            if (delivered.get(orderId) && claimToken != null && claimToken.equals(tokens.get(orderId))) {
+                delivered.put(orderId, false);
+                tokens.remove(orderId);
+            }
+            return ClaimResult.parse(409, "{\"error\":true,\"disputed\":true,\"message\":\"Order is held while its payment is disputed\"}");
+        }
         if (delivered.get(orderId)) {
             if (!legacyComplete && claimToken != null && claimToken.equals(tokens.get(orderId))) {
                 return ClaimResult.parse(200, "{\"error\":false,\"claimed\":true,\"message\":\"order completed\"}");

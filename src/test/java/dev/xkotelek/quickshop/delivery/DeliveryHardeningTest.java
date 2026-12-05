@@ -299,8 +299,9 @@ class DeliveryHardeningTest {
         assertEquals(DeliveryJournal.State.READY, open(file).get("order_1").state);
 
         FakeHost restarted = new FakeHost();
-        DeliveryEngine next = engine(new FakeShop(), restarted, open(file), true);
-        assertEquals(1, next.replayJournal());
+        DeliveryEngine next = engine(shop, restarted, open(file), true);
+        assertEquals(0, next.replayJournal());
+        restarted.drain();
         assertEquals(Collections.singletonList("give Steve diamond"), restarted.dispatched);
     }
 
@@ -323,8 +324,8 @@ class DeliveryHardeningTest {
         assertEquals(DeliveryJournal.MAX_ENTRIES, reopened.size());
         FakeHost restarted = new FakeHost();
         DeliveryEngine next = engine(shop, restarted, reopened, true);
-        assertEquals(DeliveryJournal.MAX_ENTRIES, next.replayJournal());
-        restarted.runMain();
+        assertEquals(0, next.replayJournal());
+        restarted.drain();
         Set<String> expected = new HashSet<>();
         for (String id : shop.claimed) expected.add("give Steve diamond " + Integer.parseInt(id.substring(6)));
         assertEquals(expected, new HashSet<>(restarted.dispatched));
@@ -388,7 +389,7 @@ class DeliveryHardeningTest {
         assertEquals(1, count(host.warnings, "has no nickname"));
     }
 
-    private void crashAfterClaim(File file, boolean deliverToOffline, String... commandList) throws IOException {
+    private FakeShop crashAfterClaim(File file, boolean deliverToOffline, String... commandList) throws IOException {
         FakeShop shop = new FakeShop().add(FakeShop.order("order_1", "Steve", commandList));
         FakeHost host = new FakeHost();
         host.online.add("Steve");
@@ -397,15 +398,16 @@ class DeliveryHardeningTest {
         host.runAsync();
         host.main.clear();
         assertEquals(DeliveryJournal.State.READY, open(file).get("order_1").state);
+        return shop;
     }
 
     @Test
     void aJournaledOrderHeldForAnOfflineBuyerWaitsAndRunsOnceTheyJoin() throws IOException {
         File file = file("hold.json");
-        crashAfterClaim(file, false, "give {player} diamond");
+        FakeShop shop = crashAfterClaim(file, false, "give {player} diamond");
         FakeHost host = new FakeHost();
         DeliveryJournal journal = open(file);
-        DeliveryEngine engine = engine(new FakeShop(), host, journal, false);
+        DeliveryEngine engine = engine(shop, host, journal, false);
         assertEquals(0, engine.replayJournal());
         host.drain();
         engine.poll();
@@ -429,9 +431,10 @@ class DeliveryHardeningTest {
     @Test
     void outsideHoldModeAJournaledOrderReplaysAtStartup() throws IOException {
         File file = file("nohold.json");
-        crashAfterClaim(file, true, "give {player} diamond");
+        FakeShop shop = crashAfterClaim(file, true, "give {player} diamond");
         FakeHost host = new FakeHost();
-        assertEquals(1, engine(new FakeShop(), host, open(file), true).replayJournal());
+        assertEquals(0, engine(shop, host, open(file), true).replayJournal());
+        host.drain();
         assertEquals(Collections.singletonList("give Steve diamond"), host.dispatched);
     }
 
