@@ -39,11 +39,7 @@ public final class Http {
         public final String retryAfter;
 
         public Response(int status, String body) {
-            this(status, body, false);
-        }
-
-        public Response(int status, String body, boolean truncated) {
-            this(status, body, truncated, null);
+            this(status, body, false, null);
         }
 
         public Response(int status, String body, boolean truncated, String retryAfter) {
@@ -73,19 +69,12 @@ public final class Http {
 
     public static Response api(String method, String url, String apiKey, String jsonBody, boolean allowTruncated) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        // A redirect would send the API key to another host.
         connection.setInstanceFollowRedirects(false);
         connection.setRequestMethod(method);
         connection.setRequestProperty("x-api-key", apiKey);
         connection.setRequestProperty("Accept", "application/json");
         return send(connection, jsonBody, allowTruncated);
-    }
-
-    public static Response get(String url, String accept, String userAgent) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-        connection.setRequestMethod("GET");
-        connection.setRequestProperty("Accept", accept);
-        connection.setRequestProperty("User-Agent", userAgent);
-        return send(connection, null, false);
     }
 
     private static Response send(HttpURLConnection connection, String jsonBody, boolean allowTruncated) throws IOException {

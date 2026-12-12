@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  Polls quickshop for paid but undelivered orders, runs each product's command
-  on the server, and broadcasts the sale.
+  Polls quickshop for paid but undelivered orders, runs each product's commands
+  on the server and announces the sale.
 </p>
 
 <p align="center">
@@ -28,16 +28,16 @@
 
 ## What it is
 
-A single jar that turns a Minecraft server into the delivery arm of a quickshop
-storefront. A player buys a rank on the web, and a few seconds later the command
-attached to that product runs in game.
+A single jar that delivers quickshop orders on a Minecraft server. A player
+buys a rank in the web store, and a few seconds later the commands of that
+product run on the server.
 
 The plugin holds **no payment credentials**. It authenticates to the quickshop
 API with a shop id and an API key, claims orders that are already paid for, and
 never sees a card or a Stripe key.
 
 One jar covers **1.8 through the latest release**: it compiles to Java 8
-bytecode with `api-version: 1.13`, which older servers simply ignore.
+bytecode with `api-version: 1.13`, which older servers ignore.
 
 ## Build
 
@@ -50,8 +50,9 @@ mvn clean package
 The build runs the unit tests in `src/test/java` and the jar lands in
 `target/quickshop-<version>.jar`. The GitHub Actions workflow in
 [`.github/workflows/maven.yml`](.github/workflows/maven.yml) builds and tests
-every push and pull request with a read only token. Only pushes to `main` reach
-the separate release job, which publishes the jar built for that push.
+every push and pull request with a read-only token. Only pushes to `main` reach
+the separate release job, which publishes the jar built for that push when no
+release exists yet for the version in `pom.xml`.
 
 ## Install
 
@@ -137,9 +138,9 @@ The setting applies to every order this server delivers.
 
 ### Proxy networks
 
-Running the plugin on several backend servers behind BungeeCord or Waterfall?
-In the quickshop dashboard open **Modes** and add one mode per server, each
-carrying that server's internal address such as `10.0.0.5:25565`. Set
+For several backend servers behind BungeeCord or Waterfall, open **Modes** in
+the quickshop dashboard and add one mode per server, each with that server's
+internal address such as `10.0.0.5:25565`. Set
 `serverInternalIp` on each server to the matching address and give every product
 a server mode. Each backend then runs only the orders routed to it, and skips
 an order whose server names a different backend.
@@ -175,32 +176,36 @@ skips it, so a paid order runs once.
 writes to the delivery journal before it sends the claim. quickshop stores the
 token when it marks the order delivered. A repeated claim with the same token
 is answered `claimed: true` again, and a different token or no token gets
-`409 already_delivered`. When the answer to a claim is lost (a timeout, a reset
-or a gateway error page), the order stays in the journal as pending and the
-plugin retries it with the same token on every poll and on the next start, so
-it runs once even when quickshop had already marked it delivered. Only an
-answer about the order itself settles a pending claim: a confirmed claim,
-`409` (already delivered, refunded, disputed or too large) or `404 Order not
-found`. An authentication or configuration error, such as a wrong `apiKey` or
-`shopId` after a reload, keeps the claim pending and it is retried with the
-same token once the config is fixed. Each pending claim remembers the shop it
-was sent for and is always retried for that shop, so changing `shopId` never
-drops a claim that quickshop had already recorded. When a claim is answered
-`409 disputed`, quickshop hands the order back as undelivered and lists it again
-once the dispute is closed in the seller's favour, and the plugin claims and
-runs it then. Older plugin builds send no token and keep the earlier
-behaviour. A quickshop server that predates claim tokens answers a
-claim with `error: false` and no `claimed` field. This build counts that answer
-as a claim, so orders keep being delivered, and logs a warning once that two
-servers polling the same shop may both run an order until quickshop is updated.
+`409 already_delivered`.
+
+When the answer to a claim is lost (a timeout, a reset or a gateway error
+page), the order stays in the journal as pending and the plugin retries it
+with the same token on every poll and on the next start, so it runs once even
+when quickshop had already marked it delivered. Only an answer about the order
+itself settles a pending claim: a confirmed claim, `409` (already delivered,
+refunded, disputed or too large) or `404 Order not found`. An authentication or
+configuration error, such as a wrong `apiKey` or `shopId` after a reload, keeps
+the claim pending, and it is retried with the same token once the config is
+fixed. Each pending claim remembers the shop it was sent for and is always
+retried for that shop, so changing `shopId` never drops a claim that quickshop
+had already recorded.
+
+When a claim is answered `409 disputed`, quickshop hands the order back as
+undelivered and lists it again once the dispute is closed in the seller's
+favour, and the plugin claims and runs it then.
+
+Older plugin builds send no token and keep the earlier behaviour. A quickshop
+server that predates claim tokens answers a claim with `error: false` and no
+`claimed` field. This build counts that answer as a claim, so orders keep being
+delivered, and logs a warning once that two servers polling the same shop may
+both run an order until quickshop is updated.
 
 **All commands run.** An order holds every command of a product once per unit
-bought, for every product in the cart. The plugin runs all of them in order, at most 50 per server
-tick, so a large order is spread over several ticks. An order without commands
-still uses one of those 50, and the orders finished in one tick leave the
-journal in one write. A command that fails is
-logged with its position in the order and the remaining commands, and the
-remaining orders, still run.
+bought, for every product in the cart. The plugin runs all of them in order, at
+most 50 per server tick, so a large order is spread over several ticks. An order
+without commands still uses one of those 50, and the orders finished in one
+tick leave the journal in one write. A command that fails is logged with its
+position in the order, and the remaining commands and orders still run.
 
 **Nicknames.** A nickname must be 3 to 16 letters, digits or underscores, the
 same rule quickshop applies at checkout. An order with a missing or invalid
@@ -210,25 +215,29 @@ nickname is never claimed or run. It stays undelivered and is logged once.
 `plugins/quickshop/delivery-journal.json` with its buyer, its commands and how
 many of them have run, and is removed once all of them have run. The progress
 of each command goes to `delivery-journal.json.progress` next to it, and
-`delivery-journal.json.lock` keeps two plugin instances from writing at once. If the
-server stops or crashes in between, the plugin carries on with the leftover
-entries on the next start from the first command that has not run yet, and
-logs each one. With `deliverToOfflinePlayers: false` a leftover entry, or an
-order whose buyer left between the claim and the delivery, waits until its
-buyer is online. The journal holds at most 256 orders and 4 MiB. Waiting orders
-never block other buyers: when the journal holds nothing but waiting orders and
-a new order does not fit, the oldest waiting ones are delivered right away with
-a warning, only as many as the new order needs, and the new order is claimed on
-the next poll. While any order in the journal is still being claimed or
-delivered, no waiting order is released and new orders wait on quickshop until
-the journal drains. An order that is larger than the whole journal on its own is
-never claimed and never releases a waiting order; it is logged once and stays
+`delivery-journal.json.lock` keeps two plugin instances from writing at once.
+If the server stops or crashes in between, the plugin carries on with the
+leftover entries on the next start from the first command that has not run
+yet, and logs each one. With `deliverToOfflinePlayers: false` a leftover entry,
+or an order whose buyer left between the claim and the delivery, waits until
+its buyer is online.
+
+The journal holds at most 256 orders and 4 MiB. Waiting orders never block
+other buyers: when the journal holds nothing but waiting orders and a new order
+does not fit, the oldest waiting ones are delivered right away with a warning,
+only as many as the new order needs, and the new order is claimed on the next
+poll. While any order in the journal is still being claimed or delivered, no
+waiting order is released and new orders wait on quickshop until the journal
+drains. An order that is larger than the whole journal on its own is never
+claimed and never releases a waiting order. It is logged once and stays
 undelivered, so deliver it by hand.
+
 Before the first command of an order that waited in the journal (for its buyer,
 for room, or across a restart) runs, the plugin sends the claim again with the
 same claim token. Only when quickshop still confirms it do the commands run. A
 refunded or disputed order is dropped from the journal with a warning instead,
 and an order quickshop cannot be reached for keeps waiting until it can.
+
 On a stop or a reload the plugin waits up to 21 seconds for claims that are
 still running, and an instance that has been stopped never writes the journal
 again. Do not edit the file while the server is running. If it cannot be read
@@ -314,9 +323,9 @@ with the downloaded file and start the server again.
 
 ## Deploying an update
 
-Deploy quickshop first and release the plugin jar after it. The release job
-publishes the jar on every push to `main` and the update check then offers it
-to every server, so hold the push until the new quickshop is live. Against an
+Deploy quickshop first and release the plugin jar after it. A push to `main`
+with a new version in `pom.xml` publishes the jar, and the update check then
+offers it to every server, so hold the push until the new quickshop is live. Against an
 older quickshop this build keeps delivering with known limits, and logs a
 warning once when it detects one (an order list without `next_cursor`):
 
@@ -324,7 +333,7 @@ warning once when it detects one (an order list without `next_cursor`):
   plugin will not run (an invalid nickname such as a Bedrock `.Name`, another
   server, or a buyer who is offline with `deliverToOfflinePlayers: false`) stay
   in that list, and once all 50 are such orders no newer order is seen. The
-  plugin logs this as a warning; deliver those orders by hand or update
+  plugin logs this as a warning. Deliver those orders by hand or update
   quickshop.
 - The older list has no size limit. A list larger than 1 MiB is read up to
   1 MiB and the complete orders in it are delivered, the rest on later polls.
@@ -353,7 +362,7 @@ warning once when it detects one (an order list without `next_cursor`):
 - Make a test purchase in your shop. The plugin claims the order within a few
   seconds, runs every command of the product and sends the message.
 
-## The quick systems family
+## Related repositories
 
 | Repo | What |
 |---|---|

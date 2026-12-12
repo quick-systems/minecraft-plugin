@@ -75,11 +75,13 @@ public final class Backoff {
 
     public synchronized Pause limited(String retryAfter) {
         long now = nanos.getAsLong();
+        // A 429 for a request sent before the current pause does not make the next pause longer.
         if (!paused || until - now <= 0) strikes = Math.min(strikes + 1, 30);
         long asked = retryAfterMs(retryAfter, wallMillis.getAsLong());
         long delay;
         if (asked >= 0) {
             long wait = Math.max(MIN_DELAY_MS, asked);
+            // Spread the servers of one shop so they do not all come back at the same moment.
             delay = wait + (long) (jitter() * (MIN_DELAY_MS + wait / 10));
         } else {
             long ceiling = Math.min(MAX_DELAY_MS, BASE_DELAY_MS << Math.min(Math.max(0, strikes - 1), 20));

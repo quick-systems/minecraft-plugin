@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.List;
 
 public class PurchaseManager implements DeliveryEngine.Api, DeliveryEngine.Host {
+    // Long enough for a claim sent just before a stop to get its answer or time out.
     private static final long STOP_WAIT_MS = 2L * Http.TIMEOUT_MS + 1000L;
 
     private final quickshop plugin;

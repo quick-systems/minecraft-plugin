@@ -69,8 +69,4 @@ public final class quickshop extends JavaPlugin {
         long intervalTicks = Math.max(3, getConfig().getInt("checkIntervalSeconds", 5)) * 20L;
         pollTask = getServer().getScheduler().runTaskTimerAsynchronously(this, purchaseManager::pollOnce, 20L, intervalTicks);
     }
-
-    public PurchaseManager getPurchaseManager() {
-        return purchaseManager;
-    }
 }

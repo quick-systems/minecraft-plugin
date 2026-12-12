@@ -46,6 +46,7 @@ public final class ClaimResult {
         if (status >= 200 && status < 300) {
             if (!Json.isFalse(json, "error")) return new ClaimResult(Outcome.REFUSED, message, false, false);
             if (Json.isTrue(json, "claimed")) return new ClaimResult(Outcome.CLAIMED, message, true, false);
+            // quickshop builds before claim tokens confirm without a "claimed" field.
             if (!json.has("claimed")) return new ClaimResult(Outcome.CLAIMED, message, true, true);
             return new ClaimResult(Outcome.REFUSED, message, false, false);
         }

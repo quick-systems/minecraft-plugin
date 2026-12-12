@@ -14,6 +14,7 @@ public final class Json {
     public static JsonObject parseObject(String body) {
         if (body == null || body.isEmpty()) return null;
         try {
+            // JsonParser.parseString needs Gson 2.8.6; Spigot 1.8.8 bundles 2.2.4.
             JsonElement parsed = GSON.fromJson(body, JsonElement.class);
             return parsed != null && parsed.isJsonObject() ? parsed.getAsJsonObject() : null;
         } catch (RuntimeException e) {

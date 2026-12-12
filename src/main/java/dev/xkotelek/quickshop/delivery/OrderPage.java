@@ -81,9 +81,11 @@ public final class OrderPage {
                 if (element.isJsonObject()) orders.add(element.getAsJsonObject());
             }
         }
+        // quickshop builds without paging send no next_cursor at all.
         return new OrderPage(orders, Json.string(json, "next_cursor", null), !json.has("next_cursor"), false);
     }
 
+    // Streams the orders of a list cut off at the body cap and keeps the complete ones.
     public static OrderPage parseTruncated(int status, String body) throws IOException {
         if (status < 200 || status >= 300) throw new Http.TooLargeException(Http.MAX_BODY_BYTES);
         List<JsonObject> orders = new ArrayList<>();
