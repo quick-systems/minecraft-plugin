@@ -5,9 +5,7 @@ main: dev.xkotelek.quickshop.quickshop
 # still loads from 1.8 up to the latest.
 api-version: '1.13'
 authors: [xKotelek]
-description: |
-  §d§lquickshop §r§5| §ra plugin for item shop maker called quickshop
-  §dby xKotelek @ https://kotelek.dev
+description: Delivers quickshop orders by running the commands of each paid order on this server.
 website: https://github.com/quick-systems/minecraft-plugin
 
 commands:

@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 public final class Http {
     public static final int MAX_BODY_BYTES = 1024 * 1024;
     public static final int TIMEOUT_MS = 10000;
+    public static final int TOO_MANY_REQUESTS = 429;
 
     private Http() {
     }
@@ -22,23 +23,47 @@ public final class Http {
         }
     }
 
+    public static final class RateLimitedException extends IOException {
+        public final String retryAfter;
+
+        public RateLimitedException(String retryAfter) {
+            super("HTTP 429 Too Many Requests" + (retryAfter == null ? "" : " (Retry-After: " + retryAfter + ")"));
+            this.retryAfter = retryAfter;
+        }
+    }
+
     public static final class Response {
         public final int status;
         public final String body;
         public final boolean truncated;
+        public final String retryAfter;
 
         public Response(int status, String body) {
             this(status, body, false);
         }
 
         public Response(int status, String body, boolean truncated) {
+            this(status, body, truncated, null);
+        }
+
+        public Response(int status, String body, boolean truncated, String retryAfter) {
             this.status = status;
             this.body = body;
             this.truncated = truncated;
+            this.retryAfter = retryAfter;
         }
 
         public boolean ok() {
             return status >= 200 && status < 300;
+        }
+
+        public boolean rateLimited() {
+            return status == TOO_MANY_REQUESTS;
+        }
+
+        public Response throwIfRateLimited() throws RateLimitedException {
+            if (rateLimited()) throw new RateLimitedException(retryAfter);
+            return this;
         }
     }
 
@@ -79,13 +104,14 @@ public final class Http {
             }
             int status = connection.getResponseCode();
             if (status >= 300 && status < 400) throw new IOException("unexpected redirect (HTTP " + status + ")");
+            String retryAfter = status == TOO_MANY_REQUESTS ? connection.getHeaderField("Retry-After") : null;
             InputStream stream = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
-            if (stream == null) return new Response(status, "");
+            if (stream == null) return new Response(status, "", false, retryAfter);
             try (InputStream in = stream) {
-                if (!allowTruncated) return new Response(status, new String(readCapped(in, MAX_BODY_BYTES), StandardCharsets.UTF_8));
+                if (!allowTruncated && status != TOO_MANY_REQUESTS) return new Response(status, new String(readCapped(in, MAX_BODY_BYTES), StandardCharsets.UTF_8));
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 boolean truncated = readPrefix(in, MAX_BODY_BYTES, out);
-                return new Response(status, new String(out.toByteArray(), StandardCharsets.UTF_8), truncated);
+                return new Response(status, new String(out.toByteArray(), StandardCharsets.UTF_8), truncated, retryAfter);
             }
         } finally {
             connection.disconnect();

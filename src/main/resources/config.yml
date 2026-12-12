@@ -21,9 +21,8 @@ checkIntervalSeconds: 5
 deliverToOfflinePlayers: true
 
 # Announce a sale to everyone on the server. Set to false to send the message
-# to the buyer only. The shop can override this per order: an order that carries
-# a "broadcast" flag wins over this setting. To send nothing at all, leave
-# boughtMessage empty.
+# to the buyer only (nothing is sent if they are offline). To send nothing at
+# all, leave boughtMessage empty.
 broadcastBoughtMessage: true
 
 # Use %item% for item name and %player% for player name.

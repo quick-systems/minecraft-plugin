@@ -26,13 +26,19 @@ public final class OrderPager {
         public final List<JsonObject> orders;
         public final String resume;
         public final Exception failure;
+        public final String failedAt;
         public final boolean legacy;
         public final boolean truncated;
 
         Batch(List<JsonObject> orders, String resume, Exception failure, boolean legacy, boolean truncated) {
+            this(orders, resume, failure, null, legacy, truncated);
+        }
+
+        Batch(List<JsonObject> orders, String resume, Exception failure, String failedAt, boolean legacy, boolean truncated) {
             this.orders = Collections.unmodifiableList(orders);
             this.resume = resume;
             this.failure = failure;
+            this.failedAt = failedAt;
             this.legacy = legacy;
             this.truncated = truncated;
         }
@@ -69,7 +75,7 @@ public final class OrderPager {
                     if (!retrying) break;
                 }
             }
-            if (result == null) return new Batch(orders, null, failure, legacy, truncated);
+            if (result == null) return new Batch(orders, null, failure, cursor, legacy, truncated);
             if (reporter != null && level == 0) reporter.recovered(cursor);
             legacy |= result.legacy();
             truncated |= result.truncated();

@@ -78,6 +78,7 @@ public final class DeliveryEngine {
     private final Api api;
     private final Host host;
     private final DeliveryJournal journal;
+    private final Backoff backoff;
     private volatile Settings settings;
 
     private final AtomicBoolean polling = new AtomicBoolean(false);
@@ -104,6 +105,7 @@ public final class DeliveryEngine {
     private final OrderPager.Reporter pages = new OrderPager.Reporter() {
         @Override
         public void failed(String cursor, int limit, Exception error, boolean retrying) {
+            if (slowingDown(error)) return;
             String where = cursor == null ? "at the start of the queue" : "after cursor " + cursor;
             if (retrying) {
                 reportPage(pageKey(cursor), "Could not read the order page " + where + " with " + limit + " orders ("
@@ -122,10 +124,15 @@ public final class DeliveryEngine {
     };
 
     public DeliveryEngine(Api api, Host host, DeliveryJournal journal, Settings settings) {
+        this(api, host, journal, settings, new Backoff());
+    }
+
+    public DeliveryEngine(Api api, Host host, DeliveryJournal journal, Settings settings, Backoff backoff) {
         this.api = api;
         this.host = host;
         this.journal = journal;
         this.settings = settings;
+        this.backoff = backoff;
     }
 
     public void updateSettings(Settings settings) {
@@ -168,6 +175,11 @@ public final class DeliveryEngine {
 
     public boolean poll() {
         if (stopped.get()) return false;
+        long wait = backoff.remainingMs();
+        if (wait > 0) {
+            host.debug("quickshop asked this server to slow down, polling resumes in " + seconds(wait) + " seconds.");
+            return false;
+        }
         if (!polling.compareAndSet(false, true)) {
             host.debug("The previous poll is still running, skipping this one.");
             return false;
@@ -175,8 +187,15 @@ public final class DeliveryEngine {
         boolean handedOff = false;
         try {
             requeueJournal(true);
-            OrderPager.Batch batch = OrderPager.collect(api::fetch, MAX_PAGES, resume, pages);
-            resume = batch.failure == null ? batch.resume : null;
+            OrderPager.Batch batch = OrderPager.collect(this::fetchPage, MAX_PAGES, resume, pages);
+            if (batch.failure == null) {
+                resume = batch.resume;
+            } else if (slowingDown(batch.failure)) {
+                resume = batch.failedAt;
+                if (batch.failure instanceof Http.RateLimitedException) rateLimited((Http.RateLimitedException) batch.failure);
+            } else {
+                resume = null;
+            }
             reportLegacy(batch);
             final List<JsonObject> fresh = new ArrayList<>();
             for (JsonObject order : batch.orders) {
@@ -201,6 +220,40 @@ public final class DeliveryEngine {
             if (!handedOff) polling.set(false);
         }
         return true;
+    }
+
+    private OrderPage fetchPage(String cursor, int limit) throws Exception {
+        if (!backoff.ready()) throw new Waiting();
+        OrderPage page = api.fetch(cursor, limit);
+        backoff.success();
+        return page;
+    }
+
+    private static final class Waiting extends IOException {
+        Waiting() {
+            super("waiting for quickshop's rate limit");
+        }
+    }
+
+    private static boolean slowingDown(Exception e) {
+        return e instanceof Http.RateLimitedException || e instanceof Waiting;
+    }
+
+    private void rateLimited(Http.RateLimitedException e) {
+        Backoff.Pause pause = backoff.limited(e.retryAfter);
+        String message = "quickshop answered HTTP 429 (too many requests), so this server pauses its quickshop requests for "
+                + seconds(pause.delayMs) + " seconds" + (pause.fromHeader ? " as quickshop asked" : "")
+                + ". No order is skipped or run twice: orders wait in quickshop or in the delivery journal until then."
+                + " All servers of one shop share the limit. This is logged at most once an hour.";
+        if (pause.warn) {
+            host.warn(message);
+        } else {
+            host.debug(message);
+        }
+    }
+
+    private static long seconds(long ms) {
+        return (ms + 999) / 1000;
     }
 
     private void reportLegacy(OrderPager.Batch batch) {
@@ -242,7 +295,7 @@ public final class DeliveryEngine {
         Settings current = settings;
         int blocked = 0;
         for (JsonObject raw : orders) {
-            if (stopped.get()) return;
+            if (stopped.get() || !backoff.ready()) return;
             String id = Json.string(raw, "id", null);
             try {
                 if (id == null || known(id)) continue;
@@ -357,20 +410,12 @@ public final class DeliveryEngine {
         }
         String item = Json.string(raw, "product", "unknown product");
         DeliveryJournal.Entry entry = new DeliveryJournal.Entry(id, DeliveryJournal.State.PENDING, UUID.randomUUID().toString(), nickname, item,
-                broadcastFor(raw, current.broadcast), commands, 0, api.shop());
+                current.broadcast, commands, 0, api.shop());
         if (!DeliveryJournal.fits(entry)) {
             reportOnce(id, "Order " + id + " is too large for the delivery journal (" + DeliveryJournal.MAX_BYTES + " bytes). It is left undelivered, deliver it by hand.");
             return null;
         }
         return entry;
-    }
-
-    private static boolean broadcastFor(JsonObject raw, boolean fallback) {
-        for (String key : new String[]{"broadcast", "broadcast_message"}) {
-            Boolean value = Json.bool(raw, key);
-            if (value != null) return value;
-        }
-        return fallback;
     }
 
     private void reportOnce(String id, String message) {
@@ -382,6 +427,10 @@ public final class DeliveryEngine {
         boolean handedOff = false;
         try {
             if (stopped.get()) return;
+            if (!backoff.ready()) {
+                host.debug("Order " + order.id + " is not claimed while quickshop's rate limit lasts. It stays undelivered in quickshop and is listed again.");
+                return;
+            }
             DeliveryJournal.Entry stored;
             try {
                 stored = journal.addPending(order);
@@ -423,13 +472,22 @@ public final class DeliveryEngine {
     }
 
     private boolean settle(DeliveryJournal.Entry entry) {
+        if (!backoff.ready()) {
+            host.debug("The claim of order " + entry.id + " waits for quickshop's rate limit. It stays in the delivery journal and is retried with the same claim token.");
+            return false;
+        }
         ClaimResult result;
         try {
             result = api.claim(entry.shop, entry.id, entry.token);
+        } catch (Http.RateLimitedException e) {
+            rateLimited(e);
+            host.debug("The claim of order " + entry.id + " was rate limited. It stays in the delivery journal and is retried with the same claim token.");
+            return false;
         } catch (Exception e) {
             unconfirmed(entry.id, e.getMessage());
             return false;
         }
+        backoff.success();
         if (!result.settled()) {
             unconfirmed(entry.id, result.message());
             return false;
@@ -476,13 +534,22 @@ public final class DeliveryEngine {
     }
 
     private boolean recheck(DeliveryJournal.Entry entry, boolean force) {
+        if (!backoff.ready()) {
+            host.debug("Order " + entry.id + " waits in the delivery journal for quickshop's rate limit before it is confirmed.");
+            return false;
+        }
         ClaimResult result;
         try {
             result = api.claim(entry.shop, entry.id, entry.token);
+        } catch (Http.RateLimitedException e) {
+            rateLimited(e);
+            host.debug("Confirming order " + entry.id + " was rate limited. It waits in the delivery journal and its commands do not run before quickshop confirms it.");
+            return false;
         } catch (Exception e) {
             unrechecked(entry.id, e.getMessage());
             return false;
         }
+        backoff.success();
         if (!result.settled()) {
             unrechecked(entry.id, result.message());
             return false;
