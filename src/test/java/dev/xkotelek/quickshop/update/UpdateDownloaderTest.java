@@ -127,6 +127,32 @@ class UpdateDownloaderTest {
     }
 
     @Test
+    void aJarWithoutTheMainClassFromItsPluginYmlIsRejected() throws Exception {
+        for (byte[] jar : new byte[][]{
+                UpdateFakes.jar("name: quickshop\nversion: '1.7'\nmain: " + UpdateFakes.MAIN_CLASS + "\n", false),
+                UpdateFakes.jar("name: quickshop\nversion: '1.7'\n", true),
+                UpdateFakes.jar("name: quickshop\nversion: '1.7'\nmain: ../evil\n", "../evil")}) {
+            UpdateDownloader downloader = new UpdateDownloader(serving(jar), updates());
+            IOException failure = assertThrows(UpdateDownloader.VerificationException.class, () -> downloader.download(release(UpdateFakes.jarAsset(jar))));
+            assertTrue(failure.getMessage().contains("main class"), failure.getMessage());
+            assertNothingWritten();
+        }
+    }
+
+    @Test
+    void aRenamedMainClassIsAcceptedBecauseItIsReadFromPluginYml() throws Exception {
+        byte[] jar = UpdateFakes.jar("name: quickshop\nversion: '1.7'\nmain: dev.xkotelek.quickshop.SomeFutureName\n", "dev.xkotelek.quickshop.SomeFutureName");
+        UpdateDownloader.Result result = new UpdateDownloader(serving(jar), updates()).download(release(UpdateFakes.jarAsset(jar)));
+        assertEquals(UpdateDownloader.Outcome.DOWNLOADED, result.outcome);
+    }
+
+    @Test
+    void theJarKeepsTheClassFileThatOlderUpdateChecksLookFor() {
+        // 1.8.2 and older accept an update jar only if it contains this entry.
+        assertTrue(getClass().getClassLoader().getResource("dev/xkotelek/quickshop/quickshop.class") != null);
+    }
+
+    @Test
     void aJarWithTheWrongVersionIsRejected() throws Exception {
         byte[] jar = UpdateFakes.pluginJar("quickshop", "1.6");
         UpdateDownloader downloader = new UpdateDownloader(serving(jar), updates());

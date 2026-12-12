@@ -99,7 +99,13 @@ final class UpdateFakes {
         }
     }
 
+    static final String MAIN_CLASS = "dev.xkotelek.quickshop.QuickshopPlugin";
+
     static byte[] jar(String pluginYml, boolean withMainClass) throws IOException {
+        return jar(pluginYml, withMainClass ? MAIN_CLASS : null);
+    }
+
+    static byte[] jar(String pluginYml, String mainClass) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
             zip.putNextEntry(new ZipEntry("META-INF/MANIFEST.MF"));
@@ -110,8 +116,8 @@ final class UpdateFakes {
                 zip.write(pluginYml.getBytes(StandardCharsets.UTF_8));
                 zip.closeEntry();
             }
-            if (withMainClass) {
-                zip.putNextEntry(new ZipEntry(UpdateDownloader.MAIN_CLASS_ENTRY));
+            if (mainClass != null) {
+                zip.putNextEntry(new ZipEntry(mainClass.replace('.', '/') + ".class"));
                 zip.write(new byte[]{(byte) 0xCA, (byte) 0xFE, (byte) 0xBA, (byte) 0xBE});
                 zip.closeEntry();
             }
@@ -120,7 +126,7 @@ final class UpdateFakes {
     }
 
     static byte[] pluginJar(String name, String version) throws IOException {
-        return jar("name: " + name + "\nversion: '" + version + "'\nmain: dev.xkotelek.quickshop.QuickshopPlugin\n", true);
+        return jar("name: " + name + "\nversion: '" + version + "'\nmain: " + MAIN_CLASS + "\n", true);
     }
 
     static String releaseJson(String tag, boolean draft, boolean preRelease, JsonObject... assets) {
