@@ -4,19 +4,19 @@ import com.google.gson.JsonObject;
 import dev.xkotelek.quickshop.delivery.Backoff;
 import dev.xkotelek.quickshop.delivery.Http;
 import dev.xkotelek.quickshop.delivery.Json;
-import dev.xkotelek.quickshop.quickshop;
+import dev.xkotelek.quickshop.QuickshopPlugin;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 
-public class quickshopCommand implements CommandExecutor {
+public class QuickshopCommand implements CommandExecutor {
 
     private static final String PREFIX = "§d§lquickshop §r§5| §r";
 
-    private final quickshop plugin;
+    private final QuickshopPlugin plugin;
 
-    public quickshopCommand(quickshop plugin) {
+    public QuickshopCommand(QuickshopPlugin plugin) {
         this.plugin = plugin;
     }
 
@@ -65,7 +65,7 @@ public class quickshopCommand implements CommandExecutor {
             return;
         }
 
-        final String url = quickshop.API_BASE_URL + "/api/plugin/test?shop_id=" + Http.encode(shopId);
+        final String url = QuickshopPlugin.API_BASE_URL + "/api/plugin/test?shop_id=" + Http.encode(shopId);
         final String key = apiKey;
 
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {

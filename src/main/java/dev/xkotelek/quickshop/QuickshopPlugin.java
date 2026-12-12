@@ -1,7 +1,7 @@
 package dev.xkotelek.quickshop;
 
-import dev.xkotelek.quickshop.commands.quickshopCommand;
-import dev.xkotelek.quickshop.commands.quickshopTabCompleter;
+import dev.xkotelek.quickshop.commands.QuickshopCommand;
+import dev.xkotelek.quickshop.commands.QuickshopTabCompleter;
 import dev.xkotelek.quickshop.update.UpdateSettings;
 import dev.xkotelek.quickshop.util.ConfigManager;
 import dev.xkotelek.quickshop.util.PurchaseManager;
@@ -11,7 +11,7 @@ import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
-public final class quickshop extends JavaPlugin {
+public final class QuickshopPlugin extends JavaPlugin {
     public static final String API_BASE_URL = "https://quickshop.kotelek.dev";
 
     private ConfigManager configManager;
@@ -29,8 +29,8 @@ public final class quickshop extends JavaPlugin {
 
         PluginCommand command = getCommand("quickshop");
         if (command != null) {
-            command.setExecutor(new quickshopCommand(this));
-            command.setTabCompleter(new quickshopTabCompleter());
+            command.setExecutor(new QuickshopCommand(this));
+            command.setTabCompleter(new QuickshopTabCompleter());
         } else {
             getLogger().severe("Command 'quickshop' is missing from plugin.yml - commands disabled.");
         }
