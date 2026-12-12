@@ -56,10 +56,6 @@ public final class UpdateDownloader {
         }
     }
 
-    public Path updatesDir() {
-        return updatesDir;
-    }
-
     public Result download(ReleaseInfo release) throws IOException {
         if (!release.official()) throw new VerificationException("the release is a draft or a pre-release");
         ReleaseInfo.Asset asset = release.jarAsset();

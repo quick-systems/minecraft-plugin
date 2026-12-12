@@ -13,8 +13,8 @@ public class quickshopTabCompleter implements TabCompleter {
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> suggestions = new ArrayList<>();
 
-        if(args.length >= 1) {
-            if("test".startsWith(args[0].toLowerCase())) {
+        if (args.length >= 1) {
+            if ("test".startsWith(args[0].toLowerCase())) {
                 suggestions.add("test");
             }
             if ("reload".startsWith(args[0].toLowerCase())) {

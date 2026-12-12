@@ -31,6 +31,7 @@ public final class DeliveryJournal {
     public static final int MAX_BYTES = 4 * 1024 * 1024;
     public static final int MAX_PROGRESS_BYTES = 256 * 1024;
 
+    // Interned so every plugin instance in the JVM shares it, including one left over from a reload.
     private static final Object FILE_LOCK = "dev.xkotelek.quickshop.delivery-journal".intern();
 
     public enum State { PENDING, READY }
@@ -111,10 +112,6 @@ public final class DeliveryJournal {
         closed = true;
     }
 
-    public boolean isClosed() {
-        return closed;
-    }
-
     public synchronized boolean hasRoom() {
         return entries.size() < MAX_ENTRIES;
     }
@@ -183,6 +180,7 @@ public final class DeliveryJournal {
         });
     }
 
+    // One appended line per command instead of a full rewrite. The next rewrite folds the lines in.
     public void progress(String orderId, int done) throws IOException {
         boolean compact;
         synchronized (FILE_LOCK) {
@@ -333,6 +331,7 @@ public final class DeliveryJournal {
         byte[] bytes = Json.toJson(root).getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_BYTES) throw full();
 
+        // Write, fsync and rename, so a crash leaves either the old journal or the new one.
         try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
             ByteBuffer buffer = ByteBuffer.wrap(bytes);
             while (buffer.hasRemaining()) channel.write(buffer);

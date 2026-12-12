@@ -47,10 +47,6 @@ public class UpdateManager {
         scheduler.shutdown();
     }
 
-    public UpdateSettings settings() {
-        return settings;
-    }
-
     private void apply(UpdateSettings newSettings, boolean startup) {
         scheduler.cancelAll();
         settings = newSettings == null ? UpdateSettings.DEFAULTS : newSettings;

@@ -1,6 +1,5 @@
 package dev.xkotelek.quickshop.util;
 
-import dev.xkotelek.quickshop.quickshop;
 import dev.xkotelek.quickshop.update.UpdateSettings;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
@@ -30,7 +29,7 @@ public class ConfigManager {
             modified = true;
         }
 
-        if(!config.isSet("shopId") || !(config.get("shopId") instanceof String)) {
+        if (!config.isSet("shopId") || !(config.get("shopId") instanceof String)) {
             config.set("shopId", "");
             modified = true;
         }
@@ -60,7 +59,7 @@ public class ConfigManager {
             modified = true;
         }
 
-        if(!config.isSet("boughtMessage") || !(config.get("boughtMessage") instanceof Iterable<?>)) {
+        if (!config.isSet("boughtMessage") || !(config.get("boughtMessage") instanceof Iterable<?>)) {
             config.set("boughtMessage", Arrays.asList(
                     "&lPLAYER &d&l%player%&r&l BOUGHT",
                     "",
@@ -74,7 +73,7 @@ public class ConfigManager {
             modified = true;
         }
 
-        if(modified) {
+        if (modified) {
             Bukkit.getLogger().info("quickshop | Modifying config with default values...");
             plugin.saveConfig();
             plugin.reloadConfig();

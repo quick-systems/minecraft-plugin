@@ -341,6 +341,8 @@ public final class DeliveryEngine {
         return total;
     }
 
+    // Only when the journal holds nothing but orders waiting for their buyers: deliver the
+    // oldest of them, just enough for the new order to fit.
     private boolean makeRoom(DeliveryJournal.Entry order) {
         synchronized (room) {
             Set<String> listed = new HashSet<>();
@@ -431,6 +433,8 @@ public final class DeliveryEngine {
                 host.debug("Order " + order.id + " is not claimed while quickshop's rate limit lasts. It stays undelivered in quickshop and is listed again.");
                 return;
             }
+            // The token is on disk before the claim is sent. If the answer is lost, the retry
+            // with the same token is answered "claimed" again instead of "already delivered".
             DeliveryJournal.Entry stored;
             try {
                 stored = journal.addPending(order);
@@ -658,6 +662,8 @@ public final class DeliveryEngine {
         return !current.deliverToOffline && entry.nickname != null && !entry.nickname.isEmpty() && entry.done == 0;
     }
 
+    // An order that waited in the journal is claimed again before it runs, since it may
+    // have been refunded or disputed in the meantime.
     private boolean unconfirmedHold(DeliveryJournal.Entry entry, int done) {
         return done == 0 && entry.token != null && !confirmed.contains(entry.id);
     }
