@@ -78,9 +78,33 @@ the separate release job, which publishes the jar built for that push.
 | `update-check.interval-hours` | Hours between checks, `0` checks only at startup | default `24`, kept between 1 and 720 |
 | `update-check.download` | Download and verify a newer jar to `plugins/quickshop/updates/` | default `false` |
 
-Product commands use `{player}` as the placeholder, like the quickshop
-dashboard, for example `lp user {player} parent add vip`. `{{player}}` and
-`%player%` work too.
+### Product commands and variables
+
+A product in the quickshop dashboard holds up to 20 console commands, one per
+line, run top to bottom. Write them without the leading `/`; quickshop drops
+it if you type one. For example:
+
+```text
+lp user {player} parent add vip
+broadcast &a{player} &7just bought &a{product}&7. Thank you!
+```
+
+Commands can use these variables:
+
+| Variable | Becomes | Filled in by |
+|---|---|---|
+| `{player}` | The buyer's nickname. `{{player}}` and `%player%` work too. | this plugin, when the command runs |
+| `{product}` | The product's name | quickshop, when the order is placed |
+| `{price}` | The price of one unit in the store, before promo codes, e.g. `9.99` | quickshop, when the order is placed |
+| `{currency}` | The shop's currency code, e.g. `USD` | quickshop, when the order is placed |
+| `{shop}` | The shop's name | quickshop, when the order is placed |
+| `{order_id}` | The order's ID, e.g. `order_3f9c2a1b7d4e6f80` | quickshop, when the order is placed |
+
+quickshop splits the lines and fills in its variables before the order reaches
+the plugin, so each order arrives as a plain list of commands with only
+`{player}` left in them. Multi-command products and every variable therefore
+work with every plugin version, with no update needed. Anything else in braces
+is sent to the console exactly as written.
 
 `/quickshop reload` reads the config again, repairs missing or mistyped keys the
 same way a restart does, and applies a new `checkIntervalSeconds` straight away.
@@ -155,8 +179,8 @@ claim with `error: false` and no `claimed` field. This build counts that answer
 as a claim, so orders keep being delivered, and logs a warning once that two
 servers polling the same shop may both run an order until quickshop is updated.
 
-**All commands run.** An order holds one command per unit bought, for every
-product in the cart. The plugin runs all of them in order, at most 50 per server
+**All commands run.** An order holds every command of a product once per unit
+bought, for every product in the cart. The plugin runs all of them in order, at most 50 per server
 tick, so a large order is spread over several ticks. An order without commands
 still uses one of those 50, and the orders finished in one tick leave the
 journal in one write. A command that fails is
