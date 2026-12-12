@@ -14,6 +14,7 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
@@ -25,7 +26,8 @@ public final class UpdateDownloader {
     public static final long MAX_UNPACKED_BYTES = 64L * 1024 * 1024;
     public static final int MAX_ENTRIES = 10000;
     public static final String PLUGIN_NAME = "quickshop";
-    public static final String MAIN_CLASS_ENTRY = "dev/xkotelek/quickshop/QuickshopPlugin.class";
+
+    private static final Pattern CLASS_NAME = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
 
     private final UpdateHttp http;
     private final Path updatesDir;
@@ -123,7 +125,6 @@ public final class UpdateDownloader {
             if (zip.size() > MAX_ENTRIES) throw new VerificationException("the jar has too many entries");
             ZipEntry pluginYml = zip.getEntry("plugin.yml");
             if (pluginYml == null || pluginYml.isDirectory()) throw new VerificationException("the jar has no plugin.yml");
-            if (zip.getEntry(MAIN_CLASS_ENTRY) == null) throw new VerificationException("the jar has no quickshop main class");
             try (InputStream in = zip.getInputStream(pluginYml)) {
                 descriptor = new String(readCapped(in, MAX_PLUGIN_YML_BYTES), StandardCharsets.UTF_8);
             }
@@ -143,6 +144,20 @@ public final class UpdateDownloader {
         Versions.Version version = Versions.parse(yaml.getString("version"));
         if (version == null || version.compareTo(expected) != 0) {
             throw new VerificationException("the jar version does not match release " + expected.text());
+        }
+        // The main class is read from plugin.yml, so renaming it in a later release does not break this check.
+        String main = yaml.getString("main");
+        if (main == null || !CLASS_NAME.matcher(main).matches() || !hasEntry(file, main.replace('.', '/') + ".class")) {
+            throw new VerificationException("the jar has no quickshop main class");
+        }
+    }
+
+    private static boolean hasEntry(Path file, String name) throws IOException {
+        try (ZipFile zip = new ZipFile(file.toFile())) {
+            ZipEntry entry = zip.getEntry(name);
+            return entry != null && !entry.isDirectory();
+        } catch (ZipException e) {
+            throw new VerificationException("the download is not a valid jar");
         }
     }
 
