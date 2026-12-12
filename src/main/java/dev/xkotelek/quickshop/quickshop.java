@@ -21,8 +21,6 @@ public final class quickshop extends JavaPlugin {
 
     @Override
     public void onEnable() {
-        getLogger().info("Enabling quickshop v" + getDescription().getVersion());
-
         configManager = new ConfigManager(this);
         configManager.saveDefaultConfig();
         configManager.checkAndFixConfig();

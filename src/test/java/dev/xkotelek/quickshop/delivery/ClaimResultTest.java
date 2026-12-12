@@ -14,6 +14,14 @@ class ClaimResultTest {
     }
 
     @Test
+    void aRateLimitedClaimIsNeitherClaimedNorSettled() {
+        ClaimResult result = ClaimResult.parse(429, "{\"error\":true,\"message\":\"Too many requests - slow down and try again shortly.\"}");
+        assertFalse(result.claimed());
+        assertFalse(result.settled());
+        assertFalse(ClaimResult.parse(429, "").settled());
+    }
+
+    @Test
     void anAlreadyDeliveredOrderIsNeverClaimed() {
         ClaimResult result = ClaimResult.parse(409, "{\"error\":true,\"already_delivered\":true,\"message\":\"Order already delivered\"}");
         assertFalse(result.claimed());

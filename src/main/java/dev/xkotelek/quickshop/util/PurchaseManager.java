@@ -94,7 +94,7 @@ public class PurchaseManager implements DeliveryEngine.Api, DeliveryEngine.Host 
         String ip = serverIp;
         if (ip != null && !ip.isEmpty()) url += "&ip=" + Http.encode(ip);
         if (cursor != null) url += "&cursor=" + Http.encode(cursor);
-        Http.Response response = Http.api("GET", url, apiKey, null, true);
+        Http.Response response = Http.api("GET", url, apiKey, null, true).throwIfRateLimited();
         if (response.truncated) return OrderPage.parseTruncated(response.status, response.body);
         return OrderPage.parse(response.status, response.body);
     }
@@ -117,7 +117,7 @@ public class PurchaseManager implements DeliveryEngine.Api, DeliveryEngine.Host 
     @Override
     public ClaimResult claim(String shop, String orderId, String claimToken) throws Exception {
         String body = ClaimResult.requestBody(shop == null || shop.isEmpty() ? shopId : shop, orderId, claimToken);
-        Http.Response response = Http.api("POST", quickshop.API_BASE_URL + "/api/plugin/orders/complete", apiKey, body);
+        Http.Response response = Http.api("POST", quickshop.API_BASE_URL + "/api/plugin/orders/complete", apiKey, body).throwIfRateLimited();
         return ClaimResult.parse(response.status, response.body);
     }
 

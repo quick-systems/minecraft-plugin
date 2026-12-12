@@ -1,6 +1,7 @@
 package dev.xkotelek.quickshop.commands;
 
 import com.google.gson.JsonObject;
+import dev.xkotelek.quickshop.delivery.Backoff;
 import dev.xkotelek.quickshop.delivery.Http;
 import dev.xkotelek.quickshop.delivery.Json;
 import dev.xkotelek.quickshop.quickshop;
@@ -72,7 +73,12 @@ public class quickshopCommand implements CommandExecutor {
             try {
                 Http.Response response = Http.api("GET", url, key, null);
                 JsonObject body = Json.parseObject(response.body);
-                if (response.ok() && body != null && Json.isFalse(body, "error")) {
+                if (response.rateLimited()) {
+                    long wait = Backoff.retryAfterMs(response.retryAfter, System.currentTimeMillis());
+                    long seconds = Math.max(1, (wait + 999) / 1000);
+                    message = PREFIX + "§cquickshop is rate limiting this shop right now. Try again in "
+                            + (wait < 0 ? "a minute." : seconds == 1 ? "1 second." : seconds + " seconds.");
+                } else if (response.ok() && body != null && Json.isFalse(body, "error")) {
                     message = PREFIX + "§aConnected to the API successfully.";
                 } else {
                     message = PREFIX + "§cCouldn't connect. Check your shopId and apiKey.";

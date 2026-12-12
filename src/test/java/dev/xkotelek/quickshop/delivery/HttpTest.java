@@ -58,6 +58,23 @@ class HttpTest {
             } catch (IOException ignored) {
             }
         });
+        server.createContext("/limited", exchange -> {
+            byte[] body = "{\"error\":true,\"message\":\"Too many requests - slow down and try again shortly.\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Retry-After", "42");
+            exchange.sendResponseHeaders(429, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.createContext("/limited-huge", exchange -> {
+            exchange.getResponseHeaders().add("retry-after", "Sun, 06 Nov 1994 08:49:37 GMT");
+            exchange.sendResponseHeaders(429, 0);
+            try (OutputStream out = exchange.getResponseBody()) {
+                byte[] chunk = new byte[64 * 1024];
+                for (int i = 0; i < 40; i++) out.write(chunk);
+            } catch (IOException ignored) {
+            }
+        });
         server.createContext("/echo", exchange -> {
             byte[] body = Http.readCapped(exchange.getRequestBody(), 4096);
             exchange.sendResponseHeaders(200, body.length);
@@ -91,6 +108,30 @@ class HttpTest {
         Http.Response response = Http.api("POST", base + "/echo", "k", "{\"shop_id\":\"a\\\"b\",\"order_id\":\"o\"}");
         assertEquals(200, response.status);
         assertEquals("{\"shop_id\":\"a\\\"b\",\"order_id\":\"o\"}", response.body);
+    }
+
+    @Test
+    void a429CarriesItsRetryAfterHeaderAndThrowsWhenAsked() throws IOException {
+        Http.Response response = Http.api("GET", base + "/limited", "k", null);
+        assertEquals(429, response.status);
+        assertTrue(response.rateLimited());
+        assertEquals("42", response.retryAfter);
+        Http.RateLimitedException e = assertThrows(Http.RateLimitedException.class, response::throwIfRateLimited);
+        assertEquals("42", e.retryAfter);
+
+        Http.Response list = Http.api("GET", base + "/limited", "k", null, true);
+        assertThrows(Http.RateLimitedException.class, list::throwIfRateLimited);
+        Http.Response fine = Http.api("GET", base + "/target", "k", null);
+        assertFalse(fine.rateLimited());
+        assertNull(fine.retryAfter);
+        assertEquals(fine, fine.throwIfRateLimited());
+    }
+
+    @Test
+    void a429WithAnOversizedBodyIsStillReportedAsRateLimited() throws IOException {
+        Http.Response response = Http.api("POST", base + "/limited-huge", "k", "{}");
+        assertTrue(response.rateLimited());
+        assertEquals("Sun, 06 Nov 1994 08:49:37 GMT", response.retryAfter);
     }
 
     @Test

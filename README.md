@@ -67,7 +67,7 @@ the separate release job, which publishes the jar built for that push.
 | Key | What | Where to find it |
 |---|---|---|
 | `shopId` | The shop this server delivers for | quickshop dashboard, your shop, **Settings** |
-| `apiKey` | An API credential | quickshop dashboard, **Account**, Credentials, **Add new** |
+| `apiKey` | A shop key or an account key | see [API keys](#api-keys) below |
 | `serverInternalIp` | This backend's internal address | Proxy networks only. Leave blank on a single server. |
 | `checkIntervalSeconds` | Poll interval, minimum 3 | default `5` |
 | `deliverToOfflinePlayers` | Deliver even when the buyer is offline | default `true` |
@@ -77,6 +77,24 @@ the separate release job, which publishes the jar built for that push.
 | `update-check.enabled` | Check GitHub for a newer release | default `true` |
 | `update-check.interval-hours` | Hours between checks, `0` checks only at startup | default `24`, kept between 1 and 720 |
 | `update-check.download` | Download and verify a newer jar to `plugins/quickshop/updates/` | default `false` |
+
+### API keys
+
+quickshop has two kinds of key. Either one goes into `apiKey`, with the shop's
+ID in `shopId`:
+
+| Key | Where to create it | Works for |
+|---|---|---|
+| Shop key | your shop's **Settings**, Connecting your server, **Create a key for this shop** | Only that shop |
+| Account key | **Account**, Credentials, **New credential** | Every shop you own or help run, including shops added later |
+
+A key is shown in full only once, when it is created, so copy it right away.
+It can only list a shop's undelivered orders, claim them and test the
+connection. It cannot change products, refund or see payouts. A shop key used
+with another shop's `shopId`, or an account key for a shop you no longer own or
+help run, is refused with `No shop with that id for this key`, and
+`/quickshop test` reports a failed connection. An account holds at most 10
+keys. Delete one on the **Account** page and it stops working at once.
 
 ### Product commands and variables
 
@@ -115,10 +133,7 @@ same way a restart does, and applies a new `checkIntervalSeconds` straight away.
 `false` and only the buyer gets the message. Nothing is sent if they are
 offline. An empty `boughtMessage` list sends nothing at all. Colour codes inside
 a product name or a nickname are stripped before they go into the message.
-
-The shop can also decide per order: an order carrying a `broadcast` boolean
-(`broadcast_message` is accepted too) overrides the config, so a quiet purchase
-stays quiet even on a server that broadcasts by default.
+The setting applies to every order this server delivers.
 
 ### Proxy networks
 
@@ -220,6 +235,34 @@ again. Do not edit the file while the server is running. If it cannot be read
 or holds more than it allows, the plugin logs an error, leaves the file as it
 is and delivers nothing until the file is fixed or moved away.
 
+### Rate limits
+
+quickshop limits how often the servers of one shop may call it: **180
+order-list requests a minute** and 300 claims a minute per shop. Every server
+that delivers for the shop shares these limits, whichever key it uses. Each
+page of a poll is one order-list request, so a server polling every 5 seconds
+makes 12 a minute while the queue fits on one page and up to 120 a minute
+while it works through a long queue. Several servers of one shop with long
+queues, or a very short `checkIntervalSeconds`, can reach the limit.
+
+When quickshop answers `429 Too Many Requests`, the plugin pauses all its
+requests to quickshop:
+
+- for as long as the `Retry-After` header asks, in seconds or as an HTTP date,
+  plus a little jitter so the servers of one shop do not all come back at the
+  same moment;
+- without a usable header, for an exponential backoff with jitter that starts
+  at 2.5 to 5 seconds and doubles on every further 429;
+- never longer than 10 minutes at a time.
+
+A 429 never drops or reruns an order. A claim that is refused with 429 stays
+in the delivery journal and is sent again with the same claim token after the
+pause, an order that was not claimed yet stays undelivered in quickshop and is
+listed again, and the next poll carries on from the page that was refused.
+The plugin logs one warning when quickshop starts answering 429, at most once
+an hour. Further 429s are logged only with `debug: true`. `/quickshop test`
+says when the shop is rate limited and how long to wait.
+
 ## Update check
 
 Shortly after the server starts, and then every `interval-hours`, the plugin
@@ -292,12 +335,16 @@ warning once when it detects one (an order list without `next_cursor`):
 
 ## Commands and permissions
 
-| | |
-|---|---|
-| `/quickshop help \| test \| reload` | alias `/qs` |
-| `quickshop.test` | test the API connection, default op |
-| `quickshop.reload` | reload the config, default op |
-| `quickshop.admin` | both of the above, default op |
+`/qs` is an alias of `/quickshop`.
+
+| Command | What | Permission |
+|---|---|---|
+| `/quickshop help`, or `/quickshop` alone | Shows the version and the commands | none, anyone can run it |
+| `/quickshop test` | Tests the API connection | `quickshop.test`, default op |
+| `/quickshop reload` | Reloads the config | `quickshop.reload`, default op |
+
+`quickshop.admin` (default op) grants both `quickshop.test` and
+`quickshop.reload`.
 
 ## Verify
 
