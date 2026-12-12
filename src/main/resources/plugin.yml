@@ -1,6 +1,6 @@
 name: quickshop
 version: '${project.version}'
-main: dev.xkotelek.quickshop.quickshop
+main: dev.xkotelek.quickshop.QuickshopPlugin
 # Minimum API level. Servers older than this ignore the field, so the plugin
 # still loads from 1.8 up to the latest.
 api-version: '1.13'

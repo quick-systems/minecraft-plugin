@@ -7,7 +7,7 @@ import dev.xkotelek.quickshop.delivery.DeliveryJournal;
 import dev.xkotelek.quickshop.delivery.Http;
 import dev.xkotelek.quickshop.delivery.OrderPage;
 import dev.xkotelek.quickshop.delivery.OrderPager;
-import dev.xkotelek.quickshop.quickshop;
+import dev.xkotelek.quickshop.QuickshopPlugin;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
@@ -22,7 +22,7 @@ public class PurchaseManager implements DeliveryEngine.Api, DeliveryEngine.Host 
     // Long enough for a claim sent just before a stop to get its answer or time out.
     private static final long STOP_WAIT_MS = 2L * Http.TIMEOUT_MS + 1000L;
 
-    private final quickshop plugin;
+    private final QuickshopPlugin plugin;
     private final DeliveryEngine engine;
 
     private volatile boolean debug;
@@ -31,7 +31,7 @@ public class PurchaseManager implements DeliveryEngine.Api, DeliveryEngine.Host 
     private volatile String serverIp;
     private volatile List<String> boughtMessages = Collections.emptyList();
 
-    public PurchaseManager(quickshop plugin) {
+    public PurchaseManager(QuickshopPlugin plugin) {
         this.plugin = plugin;
         File file = new File(plugin.getDataFolder(), "delivery-journal.json");
         DeliveryJournal journal = new DeliveryJournal(file);
@@ -91,7 +91,7 @@ public class PurchaseManager implements DeliveryEngine.Api, DeliveryEngine.Host 
 
     @Override
     public OrderPage fetch(String cursor, int limit) throws Exception {
-        String url = quickshop.API_BASE_URL + "/api/plugin/orders/undelivered?shop_id=" + Http.encode(shopId) + "&limit=" + limit;
+        String url = QuickshopPlugin.API_BASE_URL + "/api/plugin/orders/undelivered?shop_id=" + Http.encode(shopId) + "&limit=" + limit;
         String ip = serverIp;
         if (ip != null && !ip.isEmpty()) url += "&ip=" + Http.encode(ip);
         if (cursor != null) url += "&cursor=" + Http.encode(cursor);
@@ -118,7 +118,7 @@ public class PurchaseManager implements DeliveryEngine.Api, DeliveryEngine.Host 
     @Override
     public ClaimResult claim(String shop, String orderId, String claimToken) throws Exception {
         String body = ClaimResult.requestBody(shop == null || shop.isEmpty() ? shopId : shop, orderId, claimToken);
-        Http.Response response = Http.api("POST", quickshop.API_BASE_URL + "/api/plugin/orders/complete", apiKey, body).throwIfRateLimited();
+        Http.Response response = Http.api("POST", QuickshopPlugin.API_BASE_URL + "/api/plugin/orders/complete", apiKey, body).throwIfRateLimited();
         return ClaimResult.parse(response.status, response.body);
     }
 

@@ -120,7 +120,7 @@ final class UpdateFakes {
     }
 
     static byte[] pluginJar(String name, String version) throws IOException {
-        return jar("name: " + name + "\nversion: '" + version + "'\nmain: dev.xkotelek.quickshop.quickshop\n", true);
+        return jar("name: " + name + "\nversion: '" + version + "'\nmain: dev.xkotelek.quickshop.QuickshopPlugin\n", true);
     }
 
     static String releaseJson(String tag, boolean draft, boolean preRelease, JsonObject... assets) {

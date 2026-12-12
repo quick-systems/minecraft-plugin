@@ -5,8 +5,19 @@
 /target
 /out
 
-# macOS
+# IDE files
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+
+# OS files
 .DS_Store
+Thumbs.db
 
 # Compiled class file
 *.class

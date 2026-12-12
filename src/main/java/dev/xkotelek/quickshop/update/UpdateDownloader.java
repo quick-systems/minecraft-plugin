@@ -25,7 +25,7 @@ public final class UpdateDownloader {
     public static final long MAX_UNPACKED_BYTES = 64L * 1024 * 1024;
     public static final int MAX_ENTRIES = 10000;
     public static final String PLUGIN_NAME = "quickshop";
-    public static final String MAIN_CLASS_ENTRY = "dev/xkotelek/quickshop/quickshop.class";
+    public static final String MAIN_CLASS_ENTRY = "dev/xkotelek/quickshop/QuickshopPlugin.class";
 
     private final UpdateHttp http;
     private final Path updatesDir;
