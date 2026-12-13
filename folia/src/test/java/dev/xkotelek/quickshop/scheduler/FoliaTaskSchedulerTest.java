@@ -34,6 +34,8 @@ class FoliaTaskSchedulerTest {
     private boolean globalThread;
     private boolean ownsPlayer;
     private boolean playerRetired;
+    private List<Player> online = new ArrayList<>();
+    private final List<String> received = new ArrayList<>();
 
     @SuppressWarnings("unchecked")
     private static <T> T fake(Class<T> type, InvocationHandler handler) {
@@ -84,6 +86,13 @@ class FoliaTaskSchedulerTest {
                     return globalThread;
                 case "isOwnedByCurrentRegion":
                     return ownsPlayer;
+                case "getOnlinePlayers":
+                    return online;
+                case "getConsoleSender":
+                    return fake(ConsoleCommandSender.class, (p, m, a) -> {
+                        if (m.getName().equals("sendMessage")) received.add("console: " + a[0]);
+                        return null;
+                    });
                 default:
                     throw new UnsupportedOperationException(method.getName());
             }
@@ -99,6 +108,24 @@ class FoliaTaskSchedulerTest {
         return fake(Player.class, (proxy, method, args) -> {
             if (method.getName().equals("getScheduler")) return entity;
             throw new UnsupportedOperationException(method.getName());
+        });
+    }
+
+    private Player player(String name, boolean seesBroadcasts) {
+        EntityScheduler entity = fake(EntityScheduler.class, recording("entity"));
+        return fake(Player.class, (proxy, method, args) -> {
+            switch (method.getName()) {
+                case "getScheduler":
+                    return entity;
+                case "hasPermission":
+                    assertEquals(Server.BROADCAST_CHANNEL_USERS, args[0]);
+                    return seesBroadcasts;
+                case "sendMessage":
+                    received.add(name + ": " + args[0]);
+                    return null;
+                default:
+                    throw new UnsupportedOperationException(method.getName());
+            }
         });
     }
 
@@ -176,6 +203,27 @@ class FoliaTaskSchedulerTest {
         globalThread = true;
         scheduler.runFor(console, () -> ran[0] = true);
         assertTrue(ran[0]);
+        assertTrue(calls.isEmpty());
+    }
+
+    @Test
+    void aBroadcastReachesEveryPlayerAllowedToSeeItOnTheirOwnRegion() {
+        FoliaTaskScheduler scheduler = new FoliaTaskScheduler(plugin);
+        online = Arrays.asList(player("Alex", true), player("Sam", false), player("Kim", true));
+        scheduler.broadcast(Arrays.asList("PLAYER Alex BOUGHT", "  VIP"));
+
+        assertEquals(Arrays.asList("console: PLAYER Alex BOUGHT", "console:   VIP"), received);
+        assertEquals(Arrays.asList("entity.run[null]", "entity.run[null]", "entity.run[null]"), calls);
+        assertEquals(3, runPending());
+        assertEquals(Arrays.asList("console: PLAYER Alex BOUGHT", "console:   VIP",
+                "Alex: PLAYER Alex BOUGHT", "Alex:   VIP", "Kim: PLAYER Alex BOUGHT", "Kim:   VIP"), received);
+    }
+
+    @Test
+    void aBroadcastWithNobodyOnlineOnlyReachesTheConsole() {
+        FoliaTaskScheduler scheduler = new FoliaTaskScheduler(plugin);
+        scheduler.broadcast(Arrays.asList("PLAYER Alex BOUGHT"));
+        assertEquals(Arrays.asList("console: PLAYER Alex BOUGHT"), received);
         assertTrue(calls.isEmpty());
     }
 
