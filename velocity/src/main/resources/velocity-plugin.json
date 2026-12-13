@@ -1,0 +1,10 @@
+{
+  "id": "quickshop",
+  "name": "quickshop",
+  "version": "${project.version}",
+  "description": "Delivers quickshop orders by running the commands of each paid order on this proxy.",
+  "url": "https://github.com/quick-systems/minecraft-plugin",
+  "authors": ["xKotelek"],
+  "dependencies": [],
+  "main": "dev.xkotelek.quickshop.velocity.QuickshopVelocity"
+}

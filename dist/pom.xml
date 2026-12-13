@@ -10,7 +10,8 @@
     <version>${revision}</version>
   </parent>
 
-  <!-- The one jar that is released. -->
+  <!-- The one jar that is released: Spigot, Paper and Folia read plugin.yml,
+       Velocity reads velocity-plugin.json. -->
   <artifactId>quickshop</artifactId>
   <name>quickshop</name>
 
@@ -26,6 +27,10 @@
     <dependency>
       <groupId>dev.xkotelek</groupId>
       <artifactId>quickshop-folia</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>dev.xkotelek</groupId>
+      <artifactId>quickshop-velocity</artifactId>
     </dependency>
   </dependencies>
 

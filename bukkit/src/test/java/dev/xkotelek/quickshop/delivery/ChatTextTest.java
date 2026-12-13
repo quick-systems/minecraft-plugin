@@ -14,6 +14,14 @@ class ChatTextTest {
     }
 
     @Test
+    void colorizeMatchesBukkit() {
+        String[] samples = {"&lPLAYER &d&l%player%&r&l BOUGHT", "&x&a&B&c1 &z && &", "", "no codes", "&&a&A"};
+        for (String sample : samples) {
+            assertEquals(ChatColor.translateAlternateColorCodes('&', sample), ChatText.colorize(sample), sample);
+        }
+    }
+
+    @Test
     void stripRemovesControlCharacters() {
         assertEquals("ab", ChatText.strip("a\n\u0000b"));
         assertEquals("", ChatText.strip(null));
