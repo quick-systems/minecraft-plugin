@@ -12,7 +12,7 @@
 
   <artifactId>quickshop-bukkit</artifactId>
   <name>quickshop-bukkit</name>
-  <description>Spigot and Paper entry point.</description>
+  <description>Spigot, Paper and Folia entry point.</description>
 
   <dependencies>
     <dependency>

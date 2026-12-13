@@ -23,6 +23,10 @@
       <groupId>dev.xkotelek</groupId>
       <artifactId>quickshop-bukkit</artifactId>
     </dependency>
+    <dependency>
+      <groupId>dev.xkotelek</groupId>
+      <artifactId>quickshop-folia</artifactId>
+    </dependency>
   </dependencies>
 
   <build>

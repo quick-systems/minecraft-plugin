@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PluginYmlTest {
     @Test
@@ -29,11 +30,12 @@ class PluginYmlTest {
     }
 
     @Test
-    void theBundledPluginYmlNamesAClassOfThisJar() throws Exception {
+    void theBundledPluginYmlNamesAClassOfThisJarAndSupportsFolia() throws Exception {
         try (InputStream in = PluginYmlTest.class.getResourceAsStream("/plugin.yml")) {
             assertNotNull(in);
             YamlConfiguration yaml = YamlConfiguration.loadConfiguration(new InputStreamReader(in, StandardCharsets.UTF_8));
             assertEquals("quickshop", yaml.getString("name"));
+            assertTrue(yaml.getBoolean("folia-supported"));
             Class.forName(yaml.getString("main"), false, getClass().getClassLoader());
         }
     }
