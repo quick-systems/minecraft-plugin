@@ -36,7 +36,7 @@ jobs:
       - name: Get version from pom.xml
         id: get_version
         run: |
-          VERSION=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout)
+          VERSION=$(mvn -B -N help:evaluate -Dexpression=project.version -q -DforceStdout)
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,3}$'; then
             echo "Unexpected version: $VERSION"
             exit 1
@@ -47,7 +47,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: quickshop-jar
-          path: target/quickshop-${{ steps.get_version.outputs.version }}.jar
+          path: dist/target/quickshop-${{ steps.get_version.outputs.version }}.jar
           if-no-files-found: error
           retention-days: 7
 

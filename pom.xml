@@ -5,56 +5,101 @@
   <modelVersion>4.0.0</modelVersion>
 
   <groupId>dev.xkotelek</groupId>
-  <artifactId>quickshop</artifactId>
-  <version>1.8.4</version>
-  <packaging>jar</packaging>
+  <artifactId>quickshop-parent</artifactId>
+  <version>${revision}</version>
+  <packaging>pom</packaging>
 
-  <name>quickshop</name>
+  <name>quickshop-parent</name>
+
+  <modules>
+    <module>core</module>
+    <module>bukkit</module>
+    <module>dist</module>
+  </modules>
 
   <properties>
-    <!-- Target Java 8 bytecode so one jar runs on every server from 1.8 to the
-         latest (1.17+ JVMs all run Java 8 classes). -->
+    <!-- The plugin version. Every module, plugin.yml and velocity-plugin.json
+         take it from here, so a release only changes this line. -->
+    <revision>1.8.4</revision>
+    <!-- Java 8 bytecode so the jar runs on every server from 1.8 to the latest. -->
     <maven.compiler.release>8</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.build.outputTimestamp>2026-12-05T00:00:00Z</project.build.outputTimestamp>
+    <spigot.api.version>1.16.5-R0.1-SNAPSHOT</spigot.api.version>
   </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>dev.xkotelek</groupId>
+        <artifactId>quickshop-core</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.xkotelek</groupId>
+        <artifactId>quickshop-bukkit</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <!-- Compile against an older API so the plugin loads on 1.13 through the
+           latest. Only methods present since 1.8 are used, so it runs there too. -->
+      <dependency>
+        <groupId>org.spigotmc</groupId>
+        <artifactId>spigot-api</artifactId>
+        <version>${spigot.api.version}</version>
+        <scope>provided</scope>
+      </dependency>
+      <!-- Bundled by the server, so no need to shade it in. -->
+      <dependency>
+        <groupId>com.google.code.gson</groupId>
+        <artifactId>gson</artifactId>
+        <version>2.10.1</version>
+        <scope>provided</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.junit.jupiter</groupId>
+        <artifactId>junit-jupiter</artifactId>
+        <version>5.14.4</version>
+        <scope>test</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
 
   <build>
     <defaultGoal>clean package</defaultGoal>
-    <finalName>quickshop-${project.version}</finalName>
-    <plugins>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-compiler-plugin</artifactId>
-        <version>3.13.0</version>
-      </plugin>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-surefire-plugin</artifactId>
-        <version>3.6.1</version>
-      </plugin>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-clean-plugin</artifactId>
-        <version>3.5.0</version>
-      </plugin>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-resources-plugin</artifactId>
-        <version>3.5.0</version>
-      </plugin>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-jar-plugin</artifactId>
-        <version>3.5.1</version>
-      </plugin>
-    </plugins>
-    <resources>
-      <resource>
-        <directory>src/main/resources</directory>
-        <filtering>true</filtering>
-      </resource>
-    </resources>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>3.13.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>3.6.1</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-clean-plugin</artifactId>
+          <version>3.5.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-resources-plugin</artifactId>
+          <version>3.5.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-jar-plugin</artifactId>
+          <version>3.5.1</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-shade-plugin</artifactId>
+          <version>3.6.0</version>
+        </plugin>
+      </plugins>
+    </pluginManagement>
   </build>
 
   <repositories>
@@ -67,28 +112,4 @@
       <url>https://oss.sonatype.org/content/groups/public/</url>
     </repository>
   </repositories>
-
-  <dependencies>
-    <!-- Compile against an older API so the plugin loads on 1.13 through the
-         latest. Only methods present since 1.8 are used, so it runs there too. -->
-    <dependency>
-      <groupId>org.spigotmc</groupId>
-      <artifactId>spigot-api</artifactId>
-      <version>1.16.5-R0.1-SNAPSHOT</version>
-      <scope>provided</scope>
-    </dependency>
-    <!-- Bundled by the server, so no need to shade it in. -->
-    <dependency>
-      <groupId>com.google.code.gson</groupId>
-      <artifactId>gson</artifactId>
-      <version>2.10.1</version>
-      <scope>provided</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter</artifactId>
-      <version>5.14.4</version>
-      <scope>test</scope>
-    </dependency>
-  </dependencies>
 </project>

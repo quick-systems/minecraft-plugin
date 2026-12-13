@@ -2,7 +2,7 @@
 /SERVER
 
 # Compiler output
-/target
+target/
 /out
 
 # IDE files
