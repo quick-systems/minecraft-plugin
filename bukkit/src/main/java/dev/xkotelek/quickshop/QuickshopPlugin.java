@@ -3,6 +3,8 @@ package dev.xkotelek.quickshop;
 import dev.xkotelek.quickshop.commands.QuickshopCommand;
 import dev.xkotelek.quickshop.commands.QuickshopTabCompleter;
 import dev.xkotelek.quickshop.delivery.QuickshopApi;
+import dev.xkotelek.quickshop.scheduler.TaskScheduler;
+import dev.xkotelek.quickshop.scheduler.TaskSchedulers;
 import dev.xkotelek.quickshop.util.ConfigManager;
 import dev.xkotelek.quickshop.util.PluginYml;
 import dev.xkotelek.quickshop.util.PurchaseManager;
@@ -10,15 +12,15 @@ import dev.xkotelek.quickshop.util.UpdateManager;
 
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitTask;
 
 public final class QuickshopPlugin extends JavaPlugin {
     public static final String API_BASE_URL = QuickshopApi.BASE_URL;
 
     private ConfigManager configManager;
+    private TaskScheduler scheduler;
     private PurchaseManager purchaseManager;
     private UpdateManager updateManager;
-    private BukkitTask pollTask;
+    private TaskScheduler.Task pollTask;
 
     @Override
     public void onEnable() {
@@ -26,7 +28,8 @@ public final class QuickshopPlugin extends JavaPlugin {
         configManager.saveDefaultConfig();
         configManager.checkAndFixConfig();
 
-        purchaseManager = new PurchaseManager(this);
+        scheduler = TaskSchedulers.create(this);
+        purchaseManager = new PurchaseManager(this, scheduler);
 
         PluginCommand command = getCommand("quickshop");
         if (command != null) {
@@ -36,11 +39,11 @@ public final class QuickshopPlugin extends JavaPlugin {
             getLogger().severe("Command 'quickshop' is missing from plugin.yml - commands disabled.");
         }
 
-        getServer().getScheduler().runTask(this, purchaseManager::replayJournal);
+        scheduler.runGlobal(purchaseManager::replayJournal);
         schedulePoll();
 
         updateManager = UpdateManager.create(getDescription().getVersion(), getLogger(), getDataFolder().toPath(), new PluginYml());
-        getServer().getScheduler().runTask(this, () -> updateManager.start(ConfigManager.updateSettings(getConfig())));
+        scheduler.runGlobal(() -> updateManager.start(ConfigManager.updateSettings(getConfig())));
 
         getLogger().info("Enabled quickshop v" + getDescription().getVersion());
     }
@@ -53,8 +56,12 @@ public final class QuickshopPlugin extends JavaPlugin {
             pollTask.cancel();
             pollTask = null;
         }
-        getServer().getScheduler().cancelTasks(this);
+        if (scheduler != null) scheduler.cancelAll();
         getLogger().info("Disabled quickshop v" + getDescription().getVersion());
+    }
+
+    public TaskScheduler scheduler() {
+        return scheduler;
     }
 
     public void reloadPlugin() {
@@ -68,6 +75,6 @@ public final class QuickshopPlugin extends JavaPlugin {
     private void schedulePoll() {
         if (pollTask != null) pollTask.cancel();
         long intervalTicks = Math.max(3, getConfig().getInt("checkIntervalSeconds", 5)) * 20L;
-        pollTask = getServer().getScheduler().runTaskTimerAsynchronously(this, purchaseManager::pollOnce, 20L, intervalTicks);
+        pollTask = scheduler.runAsyncTimer(purchaseManager::pollOnce, 20L, intervalTicks);
     }
 }

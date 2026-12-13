@@ -2,7 +2,6 @@ package dev.xkotelek.quickshop.commands;
 
 import dev.xkotelek.quickshop.delivery.QuickshopApi;
 import dev.xkotelek.quickshop.QuickshopPlugin;
-import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -62,7 +61,7 @@ public class QuickshopCommand implements CommandExecutor {
             return;
         }
 
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+        plugin.scheduler().runAsync(() -> {
             QuickshopApi.Connection connection = QuickshopApi.test(shopId, apiKey);
             String message;
             switch (connection.status) {
@@ -81,7 +80,7 @@ public class QuickshopCommand implements CommandExecutor {
             }
 
             final String result = message;
-            Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(result));
+            plugin.scheduler().runFor(sender, () -> sender.sendMessage(result));
         });
     }
 }

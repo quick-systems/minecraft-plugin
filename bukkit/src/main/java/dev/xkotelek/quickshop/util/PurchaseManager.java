@@ -6,6 +6,7 @@ import dev.xkotelek.quickshop.delivery.DeliveryJournal;
 import dev.xkotelek.quickshop.delivery.Http;
 import dev.xkotelek.quickshop.delivery.QuickshopApi;
 import dev.xkotelek.quickshop.QuickshopPlugin;
+import dev.xkotelek.quickshop.scheduler.TaskScheduler;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
@@ -21,14 +22,16 @@ public class PurchaseManager implements DeliveryEngine.Host {
     private static final long STOP_WAIT_MS = 2L * Http.TIMEOUT_MS + 1000L;
 
     private final QuickshopPlugin plugin;
+    private final TaskScheduler scheduler;
     private final QuickshopApi api = new QuickshopApi();
     private final DeliveryEngine engine;
 
     private volatile boolean debug;
     private volatile List<String> boughtMessages = Collections.emptyList();
 
-    public PurchaseManager(QuickshopPlugin plugin) {
+    public PurchaseManager(QuickshopPlugin plugin, TaskScheduler scheduler) {
         this.plugin = plugin;
+        this.scheduler = scheduler;
         File file = new File(plugin.getDataFolder(), "delivery-journal.json");
         DeliveryJournal journal = new DeliveryJournal(file);
         DeliveryEngine created = null;
@@ -78,13 +81,13 @@ public class PurchaseManager implements DeliveryEngine.Host {
     @Override
     public void runMain(Runnable task) {
         if (!plugin.isEnabled()) throw new IllegalStateException("plugin is disabled");
-        Bukkit.getScheduler().runTask(plugin, task);
+        scheduler.runGlobal(task);
     }
 
     @Override
     public void runAsync(Runnable task) {
         if (!plugin.isEnabled()) throw new IllegalStateException("plugin is disabled");
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, task);
+        scheduler.runAsync(task);
     }
 
     @Override
@@ -108,14 +111,15 @@ public class PurchaseManager implements DeliveryEngine.Host {
             return;
         }
 
-        for (String template : messages) {
-            String out = ChatText.render(template, nickname, item);
-            if (broadcast) {
-                Bukkit.broadcastMessage(out);
-            } else {
-                buyer.sendMessage(out);
-            }
+        List<String> lines = new ArrayList<>();
+        for (String template : messages) lines.add(ChatText.render(template, nickname, item));
+        if (broadcast) {
+            for (String line : lines) Bukkit.broadcastMessage(line);
+            return;
         }
+        scheduler.runFor(buyer, () -> {
+            for (String line : lines) buyer.sendMessage(line);
+        });
     }
 
     @Override
