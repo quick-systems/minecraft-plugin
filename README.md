@@ -14,7 +14,8 @@
 </p>
 
 <p align="center">
-  <img alt="Spigot / Paper" src="https://img.shields.io/badge/Spigot%20%2F%20Paper-1.8%20to%20latest-ed8106?logo=minecraft&logoColor=white">
+  <img alt="Spigot / Paper / Folia" src="https://img.shields.io/badge/Spigot%20%2F%20Paper%20%2F%20Folia-1.8%20to%20latest-ed8106?logo=minecraft&logoColor=white">
+  <img alt="Velocity" src="https://img.shields.io/badge/Velocity-3.3%2B-1197d1">
   <img alt="Java 8 target" src="https://img.shields.io/badge/Java-8%20bytecode-007396?logo=openjdk&logoColor=white">
   <img alt="Maven" src="https://img.shields.io/badge/build-Maven-c71a36?logo=apachemaven&logoColor=white">
 </p>
@@ -28,27 +29,48 @@
 
 ## What it is
 
-A single jar that delivers quickshop orders on a Minecraft server. A player
-buys a rank in the web store, and a few seconds later the commands of that
-product run on the server.
+A single jar that delivers quickshop orders on a Minecraft server or a
+Velocity proxy. A player buys a rank in the web store, and a few seconds later
+the commands of that product run on the server.
 
 The plugin holds **no payment credentials**. It authenticates to the quickshop
 API with a shop id and an API key, claims orders that are already paid for, and
 never sees a card or a Stripe key.
 
-One jar covers **1.8 through the latest release**: it compiles to Java 8
-bytecode with `api-version: 1.13`, which older servers ignore.
+One jar covers **Spigot, Paper and Folia from 1.8 through the latest release**
+and **Velocity 3.3 or newer**:
+
+- Spigot, Paper and their forks read `plugin.yml`. Everything they load is Java
+  8 bytecode with `api-version: 1.13`, which older servers ignore.
+- Folia reads the same `plugin.yml`, which declares `folia-supported: true`.
+  See [Folia](#folia).
+- Velocity reads `velocity-plugin.json` from the same jar and loads only the
+  `dev.xkotelek.quickshop.velocity` classes, which are built for Java 17, the
+  minimum Velocity 3.3 runs on. See [Velocity](#velocity).
 
 ## Build
 
-Needs Maven and a JDK. 17 or 21 is fine, since it still targets Java 8 output.
+Needs Maven and JDK 17 or newer. The proxy classes target Java 17, everything
+else still targets Java 8.
 
 ```bash
 mvn clean package
 ```
 
-The build runs the unit tests in `src/test/java` and the jar lands in
-`target/quickshop-<version>.jar`. The GitHub Actions workflow in
+The build has five modules:
+
+| Module | What | Built for |
+|---|---|---|
+| `core` | Delivery, the quickshop API client and the update check. No server API. | Java 8 |
+| `bukkit` | The Spigot and Paper entry point, `plugin.yml` and `config.yml` | Java 8, against spigot-api 1.16.5 |
+| `folia` | The Folia scheduler, loaded only on Folia | Java 8, against folia-api 1.20.1 |
+| `velocity` | The Velocity entry point and `velocity-plugin.json` | Java 17, against velocity-api 3.4.0 |
+| `dist` | Shades the four into the released jar | |
+
+The build runs the unit tests of every module and the jar lands in
+`dist/target/quickshop-<version>.jar`. The version is the `revision` property
+in the root `pom.xml`, and every module and both plugin descriptors take it
+from there. The GitHub Actions workflow in
 [`.github/workflows/maven.yml`](.github/workflows/maven.yml) builds and tests
 every push and pull request with a read-only token. Only pushes to `main` reach
 the separate release job, which publishes the jar built for that push when no
@@ -56,10 +78,12 @@ release exists yet for the version in `pom.xml`.
 
 ## Install
 
-1. Drop the jar into your server's `plugins/` folder.
+1. Drop the jar into your server's `plugins/` folder, or the proxy's
+   `plugins/` folder on Velocity.
 2. Start the server once so it writes `plugins/quickshop/config.yml`, then stop
    it.
-3. Fill in the config below and start again, or run `/quickshop reload`.
+3. Fill in the config below and start again, or run `/quickshop reload`
+   (`/quickshopv reload` on Velocity).
 
 ## Configuration
 
@@ -69,7 +93,7 @@ release exists yet for the version in `pom.xml`.
 |---|---|---|
 | `shopId` | The shop this server delivers for | quickshop dashboard, your shop, **Settings** |
 | `apiKey` | A shop key or an account key | see [API keys](#api-keys) below |
-| `serverInternalIp` | This backend's internal address | Proxy networks only. Leave blank on a single server. |
+| `serverInternalIp` | This server's internal address, as set on its mode | Proxy networks only. Leave blank on a single server. |
 | `checkIntervalSeconds` | Poll interval, minimum 3 | default `5` |
 | `deliverToOfflinePlayers` | Deliver even when the buyer is offline | default `true` |
 | `broadcastBoughtMessage` | Announce the sale to everyone, or only to the buyer | default `true` |
@@ -138,9 +162,9 @@ The setting applies to every order this server delivers.
 
 ### Proxy networks
 
-For several backend servers behind BungeeCord or Waterfall, open **Modes** in
-the quickshop dashboard and add one mode per server, each with that server's
-internal address such as `10.0.0.5:25565`. Set
+For several backend servers behind BungeeCord, Waterfall or Velocity, open
+**Modes** in the quickshop dashboard and add one mode per server, each with that
+server's internal address such as `10.0.0.5:25565`. Set
 `serverInternalIp` on each server to the matching address and give every product
 a server mode. Each backend then runs only the orders routed to it, and skips
 an order whose server names a different backend.
@@ -151,7 +175,57 @@ backend. Products without a mode can join any cart. Orders without a server
 mode are offered to every backend, and only the one that claims the order runs
 it.
 
-A single server needs none of this.
+A single server needs none of this. On Velocity the plugin can also run on the
+proxy itself, see [Velocity](#velocity).
+
+### Velocity
+
+Put the same jar into the proxy's `plugins/` folder. Velocity 3.3 or newer
+loads it from `velocity-plugin.json`. The proxy polls, claims and journals
+orders exactly like a server, with the same `config.yml` keys in
+`plugins/quickshop/` on the proxy, and runs each command on the proxy console.
+Use it for products whose commands are proxy commands, such as
+`lpv user {player} parent add vip` for LuckPerms on Velocity.
+
+What differs from a server:
+
+- The command is `/quickshopv` with the alias `/qsv`, so it never hides
+  `/quickshop` of the backends. It takes `help`, `test` and `reload` with the
+  same permissions, `quickshop.test`, `quickshop.reload` and `quickshop.admin`
+  for both. Velocity has no operators, so grant them with a permissions plugin.
+  The console may always run them.
+- A buyer counts as online while connected to any server of the network, both
+  for `deliverToOfflinePlayers: false` and for the bought message.
+- `broadcastBoughtMessage: true` sends the message to every player on the
+  network and to the proxy console.
+- Velocity has no main thread. Orders run one after another on a
+  `quickshop-delivery` thread, each command waits for the one before it, and a
+  command still running after 30 seconds is logged and the next one starts.
+- The proxy never rewrites `config.yml`, so its comments stay. A missing or
+  mistyped key is logged at start and on `/quickshopv reload`, and its default
+  is used.
+
+On a network that delivers on the proxy and on backends, add a mode for the
+proxy too, for example with the internal address `proxy`, set
+`serverInternalIp: 'proxy'` in the proxy's config and give every product a
+mode. Otherwise the proxy can claim an order meant for a backend, and a
+command such as `give` does not exist on the proxy console.
+
+### Folia
+
+On Folia every task goes through the region schedulers instead of the Bukkit
+scheduler, which Folia does not allow:
+
+| Task | Spigot and Paper | Folia |
+|---|---|---|
+| Polling and claims | Bukkit async scheduler | async scheduler |
+| Product commands, journal replay | main thread | global region, where Folia runs console commands |
+| Bought message to the buyer, `/quickshop test` answer | main thread | the player's own region, or the global region for the console |
+
+The plugin detects Folia at runtime and loads its Folia classes only there, so
+nothing changes on other servers. Product commands still run as console
+commands. Folia runs them on the global region, so a command that changes a
+player in another region must support Folia itself.
 
 ## How delivery works
 
@@ -274,7 +348,7 @@ says when the shop is rate limited and how long to wait.
 
 ## Update check
 
-Shortly after the server starts, and then every `interval-hours`, the plugin
+Shortly after the server or proxy starts, and then every `interval-hours`, the plugin
 asks the official GitHub releases of
 [quick-systems/minecraft-plugin](https://github.com/quick-systems/minecraft-plugin/releases)
 for the latest release (`releases/latest`, so drafts and pre-releases never
@@ -282,7 +356,7 @@ count). The request runs on its own background thread with short timeouts, so
 a slow or unreachable GitHub never holds up the server. A failed check logs one
 short warning and is tried again at the next interval.
 
-The result only goes to the server console. Players never get a message.
+The result only goes to the server or proxy console. Players never get a message.
 
 - Up to date: one line such as `quickshop is up to date (installed 1.6, latest release 1.6).`
 - Update available: the installed version, the latest version and the release
@@ -311,8 +385,10 @@ that same official release. Downloads only follow `https` links on
 `github.com`, `api.github.com`, `objects.githubusercontent.com` and
 `release-assets.githubusercontent.com`, and are capped at 10 MB. Before the file
 is kept, the plugin checks that its size and SHA-256 digest match the release
-(when GitHub lists a digest), that it is a readable jar and that its
-`plugin.yml` names `quickshop` with the release version. It is written to a
+(when GitHub lists a digest), that it is a readable jar and that the descriptor
+the running platform loads, `plugin.yml` on a server and `velocity-plugin.json`
+on Velocity, names `quickshop` with the release version and a main class that
+is in the jar. Servers and proxies download the same jar. It is written to a
 `.part` file first and then moved to
 `plugins/quickshop/updates/quickshop-<version>.jar`. A file that is already
 there and verifies is not downloaded again.
@@ -324,7 +400,7 @@ with the downloaded file and start the server again.
 ## Deploying an update
 
 Deploy quickshop first and release the plugin jar after it. A push to `main`
-with a new version in `pom.xml` publishes the jar, and the update check then
+with a new `revision` in the root `pom.xml` publishes the jar, and the update check then
 offers it to every server, so hold the push until the new quickshop is live. Against an
 older quickshop this build keeps delivering with known limits, and logs a
 warning once when it detects one (an order list without `next_cursor`):
@@ -355,10 +431,13 @@ warning once when it detects one (an order list without `next_cursor`):
 `quickshop.admin` (default op) grants both `quickshop.test` and
 `quickshop.reload`.
 
+On Velocity the same subcommands are `/quickshopv` and `/qsv`, see
+[Velocity](#velocity).
+
 ## Verify
 
-- `/quickshop test` should answer *"Connected to the API successfully."* If not,
-  re-check `shopId` and `apiKey`.
+- `/quickshop test`, or `/quickshopv test` on Velocity, should answer
+  *"Connected to the API successfully."* If not, re-check `shopId` and `apiKey`.
 - Make a test purchase in your shop. The plugin claims the order within a few
   seconds, runs every command of the product and sends the message.
 

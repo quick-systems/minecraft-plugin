@@ -8,10 +8,10 @@ debug: false
 shopId: ''
 apiKey: ''
 
-# BungeeCord/Waterfall networks only. The internal address of this backend
-# server, exactly as set on the matching mode in the quickshop dashboard
-# (Modes, internal address, e.g. 10.0.0.5:25565). This server then runs only
-# the orders routed to it. Leave blank on a single server.
+# Proxy networks only (BungeeCord, Waterfall or Velocity). The internal address
+# of this backend server, exactly as set on the matching mode in the quickshop
+# dashboard (Modes, internal address, e.g. 10.0.0.5:25565). This server then
+# runs only the orders routed to it. Leave blank on a single server.
 serverInternalIp: ''
 
 # How often, in seconds, to check for new paid orders. Minimum 3.
