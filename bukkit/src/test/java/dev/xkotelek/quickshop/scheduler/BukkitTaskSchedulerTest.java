@@ -43,6 +43,10 @@ class BukkitTaskSchedulerTest {
         Server server = fake(Server.class, (proxy, method, args) -> {
             if (method.getName().equals("getScheduler")) return bukkit;
             if (method.getName().equals("isPrimaryThread")) return primaryThread;
+            if (method.getName().equals("broadcastMessage")) {
+                calls.add("broadcastMessage[" + args[0] + "]");
+                return 1;
+            }
             throw new UnsupportedOperationException(method.getName());
         });
         plugin = fake(Plugin.class, (proxy, method, args) -> {
@@ -82,6 +86,13 @@ class BukkitTaskSchedulerTest {
         assertEquals(Arrays.asList("runTask[]"), calls);
         tasks.get(0).run();
         assertTrue(ran[0]);
+    }
+
+    @Test
+    void aBroadcastGoesToBukkitBroadcastMessageLineByLine() {
+        BukkitTaskScheduler scheduler = scheduler();
+        scheduler.broadcast(Arrays.asList("PLAYER Alex BOUGHT", "", "  VIP"));
+        assertEquals(Arrays.asList("broadcastMessage[PLAYER Alex BOUGHT]", "broadcastMessage[]", "broadcastMessage[  VIP]"), calls);
     }
 
     @Test

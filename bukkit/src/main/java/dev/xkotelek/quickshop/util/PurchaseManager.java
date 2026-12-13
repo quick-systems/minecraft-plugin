@@ -114,7 +114,7 @@ public class PurchaseManager implements DeliveryEngine.Host {
         List<String> lines = new ArrayList<>();
         for (String template : messages) lines.add(ChatText.render(template, nickname, item));
         if (broadcast) {
-            for (String line : lines) Bukkit.broadcastMessage(line);
+            scheduler.broadcast(lines);
             return;
         }
         scheduler.runFor(buyer, () -> {

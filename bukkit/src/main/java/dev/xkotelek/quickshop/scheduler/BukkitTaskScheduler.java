@@ -4,6 +4,8 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitTask;
 
+import java.util.List;
+
 final class BukkitTaskScheduler implements TaskScheduler {
     private final Plugin plugin;
 
@@ -34,6 +36,11 @@ final class BukkitTaskScheduler implements TaskScheduler {
         } else {
             runGlobal(task);
         }
+    }
+
+    @Override
+    public void broadcast(List<String> lines) {
+        for (String line : lines) plugin.getServer().broadcastMessage(line);
     }
 
     @Override

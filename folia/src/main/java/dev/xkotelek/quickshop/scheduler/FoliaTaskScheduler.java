@@ -6,8 +6,10 @@ import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.bukkit.Server;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 // Loaded by TaskSchedulers only on Folia. Console commands must run on the global
@@ -65,6 +67,19 @@ public final class FoliaTaskScheduler implements TaskScheduler {
         }
         // Null when the player has already left, which drops the task like an offline player.
         entity.getScheduler().run(plugin, scheduled -> task.run(), null);
+    }
+
+    // Folia's broadcastMessage only reaches permission subscribers, which leaves out every
+    // player who is not an operator, so each player gets the lines on their own region.
+    @Override
+    public void broadcast(List<String> lines) {
+        for (Player player : server.getOnlinePlayers()) {
+            runFor(player, () -> {
+                if (!player.hasPermission(Server.BROADCAST_CHANNEL_USERS)) return;
+                for (String line : lines) player.sendMessage(line);
+            });
+        }
+        for (String line : lines) server.getConsoleSender().sendMessage(line);
     }
 
     @Override

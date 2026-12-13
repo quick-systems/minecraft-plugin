@@ -221,6 +221,10 @@ scheduler, which Folia does not allow:
 | Polling and claims | Bukkit async scheduler | async scheduler |
 | Product commands, journal replay | main thread | global region, where Folia runs console commands |
 | Bought message to the buyer, `/quickshop test` answer | main thread | the player's own region, or the global region for the console |
+| Bought message to everyone | `broadcastMessage` on the main thread | each player's own region, for every player with `bukkit.broadcast.user`, and the console |
+
+Folia's own `broadcastMessage` reaches only operators, so the plugin sends the
+announcement to each player itself.
 
 The plugin detects Folia at runtime and loads its Folia classes only there, so
 nothing changes on other servers. Product commands still run as console
