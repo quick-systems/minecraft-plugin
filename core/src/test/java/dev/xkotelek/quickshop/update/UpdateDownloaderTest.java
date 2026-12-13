@@ -146,6 +146,45 @@ class UpdateDownloaderTest {
         assertEquals(UpdateDownloader.Outcome.DOWNLOADED, result.outcome);
     }
 
+    private static final String VELOCITY_MAIN = "dev.xkotelek.quickshop.velocity.QuickshopVelocity";
+
+    private static byte[] velocityJar(String json) throws IOException {
+        return UpdateFakes.jar("velocity-plugin.json", json, VELOCITY_MAIN);
+    }
+
+    @Test
+    void aProxyVerifiesVelocityPluginJson() throws Exception {
+        byte[] jar = velocityJar("{\"id\":\"quickshop\",\"version\":\"1.7\",\"main\":\"" + VELOCITY_MAIN + "\"}");
+        UpdateDownloader.Result result = new UpdateDownloader(serving(jar), updates(), PluginDescriptor.VELOCITY).download(release(UpdateFakes.jarAsset(jar)));
+        assertEquals(UpdateDownloader.Outcome.DOWNLOADED, result.outcome);
+        assertArrayEquals(jar, Files.readAllBytes(result.path));
+    }
+
+    @Test
+    void aProxyRejectsAJarWithoutVelocityPluginJson() throws Exception {
+        byte[] jar = UpdateFakes.pluginJar("quickshop", "1.7");
+        UpdateDownloader downloader = new UpdateDownloader(serving(jar), updates(), PluginDescriptor.VELOCITY);
+        IOException failure = assertThrows(UpdateDownloader.VerificationException.class, () -> downloader.download(release(UpdateFakes.jarAsset(jar))));
+        assertTrue(failure.getMessage().contains("velocity-plugin.json"), failure.getMessage());
+        assertNothingWritten();
+    }
+
+    @Test
+    void aProxyRejectsAWrongOrUnreadableVelocityPluginJson() throws Exception {
+        String[][] cases = {
+                {"{\"id\":\"other\",\"version\":\"1.7\",\"main\":\"" + VELOCITY_MAIN + "\"}", "not the quickshop plugin"},
+                {"{\"id\":\"quickshop\",\"version\":\"1.6\",\"main\":\"" + VELOCITY_MAIN + "\"}", "version"},
+                {"{\"id\":\"quickshop\",\"version\":\"1.7\",\"main\":\"../evil\"}", "main class"},
+                {"not json", "unreadable velocity-plugin.json"}};
+        for (String[] item : cases) {
+            byte[] jar = velocityJar(item[0]);
+            UpdateDownloader downloader = new UpdateDownloader(serving(jar), updates(), PluginDescriptor.VELOCITY);
+            IOException failure = assertThrows(UpdateDownloader.VerificationException.class, () -> downloader.download(release(UpdateFakes.jarAsset(jar))));
+            assertTrue(failure.getMessage().contains(item[1]), failure.getMessage());
+            assertNothingWritten();
+        }
+    }
+
     @Test
     void aJarWithTheWrongVersionIsRejected() throws Exception {
         byte[] jar = UpdateFakes.pluginJar("quickshop", "1.6");

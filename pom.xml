@@ -15,6 +15,7 @@
     <module>core</module>
     <module>bukkit</module>
     <module>folia</module>
+    <module>velocity</module>
     <module>dist</module>
   </modules>
 
@@ -22,12 +23,14 @@
     <!-- The plugin version. Every module, plugin.yml and velocity-plugin.json
          take it from here, so a release only changes this line. -->
     <revision>1.8.4</revision>
-    <!-- Java 8 bytecode so the jar runs on every server from 1.8 to the latest. -->
+    <!-- Java 8 bytecode so the jar runs on every server from 1.8 to the latest.
+         Only the velocity module raises it, since Velocity needs Java 17. -->
     <maven.compiler.release>8</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.build.outputTimestamp>2026-12-05T00:00:00Z</project.build.outputTimestamp>
     <spigot.api.version>1.16.5-R0.1-SNAPSHOT</spigot.api.version>
     <folia.api.version>1.20.1-R0.1-SNAPSHOT</folia.api.version>
+    <velocity.api.version>3.4.0</velocity.api.version>
   </properties>
 
   <dependencyManagement>
@@ -47,6 +50,11 @@
         <artifactId>quickshop-folia</artifactId>
         <version>${project.version}</version>
       </dependency>
+      <dependency>
+        <groupId>dev.xkotelek</groupId>
+        <artifactId>quickshop-velocity</artifactId>
+        <version>${project.version}</version>
+      </dependency>
       <!-- Compile against an older API so the plugin loads on 1.13 through the
            latest. Only methods present since 1.8 are used, so it runs there too. -->
       <dependency>
@@ -62,7 +70,13 @@
         <version>${folia.api.version}</version>
         <scope>provided</scope>
       </dependency>
-      <!-- Bundled by the server, so no need to shade it in. -->
+      <dependency>
+        <groupId>com.velocitypowered</groupId>
+        <artifactId>velocity-api</artifactId>
+        <version>${velocity.api.version}</version>
+        <scope>provided</scope>
+      </dependency>
+      <!-- Bundled by every server and proxy, so no need to shade it in. -->
       <dependency>
         <groupId>com.google.code.gson</groupId>
         <artifactId>gson</artifactId>

@@ -1,0 +1,53 @@
+# quickshop configuration for Velocity  @  https://github.com/quick-systems/minecraft-plugin
+# by xKotelek                           @  https://kotelek.dev
+#
+# Product commands run on the proxy console, so use proxy commands here, such as
+# LuckPerms on Velocity (lpv). Backend servers deliver their own orders with the
+# same jar in their plugins folder. The plugin never rewrites this file: a
+# missing or mistyped key is logged and its default is used.
+
+debug: false
+
+# Your shop ID and an API key: a shop key (shop Settings) or an account key
+# (Account, Credentials, New credential) from the quickshop dashboard.
+shopId: ''
+apiKey: ''
+
+# Only when backend servers deliver too. The internal address of the quickshop
+# mode whose products run on this proxy (Modes, internal address), exactly as
+# set there, e.g. proxy. The proxy then runs only the orders routed to it and
+# orders without a mode. Leave blank when only the proxy delivers.
+serverInternalIp: ''
+
+# How often, in seconds, to check for new paid orders. Minimum 3.
+checkIntervalSeconds: 5
+
+# Deliver orders even when the buyer is not on the network. Set to false to
+# hold an order until the buyer joins any server of the network.
+deliverToOfflinePlayers: true
+
+# Announce a sale to every player on the network. Set to false to send the
+# message to the buyer only (nothing is sent if they are offline). To send
+# nothing at all, leave boughtMessage empty.
+broadcastBoughtMessage: true
+
+# The lines sent on a sale. %player% is the buyer, %item% the product.
+boughtMessage:
+  - '&lPLAYER &d&l%player%&r&l BOUGHT'
+  - ''
+  - '  &d&l%item%'
+  - ''
+
+# Update check. Asks the official GitHub releases of quick-systems/minecraft-plugin
+# for the latest version in the background, and only writes to the proxy
+# console. Players never see a message.
+update-check:
+  # Set to false to turn the check off. No request is made to GitHub then.
+  enabled: true
+  # Hours between checks after the one at startup. 0 checks only at startup.
+  # Any other value is kept between 1 and 720.
+  interval-hours: 24
+  # Download a newer release jar to plugins/quickshop/updates/ after verifying
+  # it. The running jar is never replaced: stop the proxy, swap the jar by hand
+  # and start it again to activate the update.
+  download: false

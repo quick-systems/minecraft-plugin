@@ -2,6 +2,7 @@ package dev.xkotelek.quickshop.delivery;
 
 public final class ChatText {
     private static final char SECTION = '§';
+    private static final String CODES = "0123456789AaBbCcDdEeFfKkLlMmNnOoRrXx";
 
     private ChatText() {
     }
@@ -19,6 +20,19 @@ public final class ChatText {
             out.append(c);
         }
         return out.toString();
+    }
+
+    // The same as Bukkit's ChatColor.translateAlternateColorCodes('&', text), for platforms without it.
+    public static String colorize(String text) {
+        if (text == null) return "";
+        char[] chars = text.toCharArray();
+        for (int i = 0; i < chars.length - 1; i++) {
+            if (chars[i] == '&' && CODES.indexOf(chars[i + 1]) > -1) {
+                chars[i] = SECTION;
+                chars[i + 1] = Character.toLowerCase(chars[i + 1]);
+            }
+        }
+        return new String(chars);
     }
 
     public static String render(String translatedTemplate, String player, String item) {

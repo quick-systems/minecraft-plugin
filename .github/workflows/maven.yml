@@ -43,6 +43,30 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Check the jar loads on Java 8 outside Velocity
+        env:
+          VERSION: ${{ steps.get_version.outputs.version }}
+        run: |
+          python3 - "dist/target/quickshop-$VERSION.jar" <<'PY'
+          import sys, zipfile
+          jar = zipfile.ZipFile(sys.argv[1])
+          names = jar.namelist()
+          for required in ("plugin.yml", "velocity-plugin.json", "dev/xkotelek/quickshop/scheduler/FoliaTaskScheduler.class"):
+              if required not in names:
+                  sys.exit(required + " is missing from the jar")
+          bad = []
+          for name in names:
+              if not name.endswith(".class"):
+                  continue
+              data = jar.read(name)
+              major = data[6] * 256 + data[7]
+              limit = 61 if name.startswith("dev/xkotelek/quickshop/velocity/") else 52
+              if major > limit:
+                  bad.append("%s is class version %d" % (name, major))
+          if bad:
+              sys.exit("\n".join(bad))
+          PY
+
       - name: Upload the plugin jar
         uses: actions/upload-artifact@v4
         with:
@@ -84,6 +108,11 @@ jobs:
           DECLARED=$(unzip -p "$JAR" plugin.yml | sed -n "s/^version: *'\{0,1\}\([^']*\)'\{0,1\} *$/\1/p")
           if [ "$DECLARED" != "$VERSION" ]; then
             echo "plugin.yml declares $DECLARED, pom.xml says $VERSION"
+            exit 1
+          fi
+          PROXY=$(unzip -p "$JAR" velocity-plugin.json | python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])')
+          if [ "$PROXY" != "$VERSION" ]; then
+            echo "velocity-plugin.json declares $PROXY, pom.xml says $VERSION"
             exit 1
           fi
           echo "JAR=$JAR" >> "$GITHUB_ENV"
