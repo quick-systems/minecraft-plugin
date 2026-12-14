@@ -15,7 +15,7 @@
 
 <p align="center">
   <img alt="Spigot / Paper / Folia" src="https://img.shields.io/badge/Spigot%20%2F%20Paper%20%2F%20Folia-1.8%20to%20latest-ed8106?logo=minecraft&logoColor=white">
-  <img alt="Velocity" src="https://img.shields.io/badge/Velocity-3.3%2B-1197d1">
+  <img alt="Velocity" src="https://img.shields.io/badge/Velocity-3.3%2B%2C%204.x%20tested-1197d1">
   <img alt="Java 8 target" src="https://img.shields.io/badge/Java-8%20bytecode-007396?logo=openjdk&logoColor=white">
   <img alt="Maven" src="https://img.shields.io/badge/build-Maven-c71a36?logo=apachemaven&logoColor=white">
 </p>
@@ -38,7 +38,7 @@ API with a shop id and an API key, claims orders that are already paid for, and
 never sees a card or a Stripe key.
 
 One jar covers **Spigot, Paper and Folia from 1.8 through the latest release**
-and **Velocity 3.3 or newer**:
+and **Velocity 3.3 or newer** (tested on Velocity 4.x):
 
 - Spigot, Paper and their forks read `plugin.yml`. Everything they load is Java
   8 bytecode with `api-version: 1.13`, which older servers ignore.
@@ -459,3 +459,6 @@ On Velocity the same subcommands are `/quickshopv` and `/qsv`, see
 
 See [LICENSE](LICENSE). Copyright 2024 to 2026
 [xKotelek](https://kotelek.dev).
+
+Not an official Minecraft product. Not approved by or associated with Mojang or
+Microsoft.
