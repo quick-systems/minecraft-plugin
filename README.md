@@ -14,9 +14,10 @@
 </p>
 
 <p align="center">
-  <img alt="Spigot / Paper / Folia" src="https://img.shields.io/badge/Spigot%20%2F%20Paper%20%2F%20Folia-1.8%20to%20latest-ed8106?logo=minecraft&logoColor=white">
+  <img alt="Spigot / Paper" src="https://img.shields.io/badge/Spigot%20%2F%20Paper-1.8%20to%20latest-ed8106?logo=minecraft&logoColor=white">
+  <img alt="Folia" src="https://img.shields.io/badge/Folia-supported-ed8106">
   <img alt="Velocity" src="https://img.shields.io/badge/Velocity-3.3%2B%2C%204.x%20tested-1197d1">
-  <img alt="Java 8 target" src="https://img.shields.io/badge/Java-8%20bytecode-007396?logo=openjdk&logoColor=white">
+  <img alt="Java 8 target" src="https://img.shields.io/badge/Java-8%20bytecode%2C%2017%20on%20Velocity-007396?logo=openjdk&logoColor=white">
   <img alt="Maven" src="https://img.shields.io/badge/build-Maven-c71a36?logo=apachemaven&logoColor=white">
 </p>
 
@@ -37,8 +38,8 @@ The plugin holds **no payment credentials**. It authenticates to the quickshop
 API with a shop id and an API key, claims orders that are already paid for, and
 never sees a card or a Stripe key.
 
-One jar covers **Spigot, Paper and Folia from 1.8 through the latest release**
-and **Velocity 3.3 or newer** (tested on Velocity 4.x):
+One jar covers **Spigot and Paper from 1.8 through the latest release**,
+**Folia**, and **Velocity 3.3 or newer** (tested on Velocity 4.x):
 
 - Spigot, Paper and their forks read `plugin.yml`. Everything they load is Java
   8 bytecode with `api-version: 1.13`, which older servers ignore.
@@ -176,7 +177,8 @@ mode are offered to every backend, and only the one that claims the order runs
 it.
 
 A single server needs none of this. On Velocity the plugin can also run on the
-proxy itself, see [Velocity](#velocity).
+proxy itself, see [Velocity](#velocity). BungeeCord and Waterfall have no
+build of their own: there the jar goes on each backend server only.
 
 ### Velocity
 
@@ -362,7 +364,7 @@ short warning and is tried again at the next interval.
 
 The result only goes to the server or proxy console. Players never get a message.
 
-- Up to date: one line such as `quickshop is up to date (installed 1.6, latest release 1.6).`
+- Up to date: one line such as `quickshop is up to date (installed 1.9.0, latest release 1.9.0).`
 - Update available: the installed version, the latest version and the release
   link. This is logged once per new version for as long as the server runs, so
   later checks stay quiet until an even newer release appears.
