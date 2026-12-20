@@ -89,6 +89,24 @@ class BukkitTaskSchedulerTest {
     }
 
     @Test
+    void aGlobalTaskFromTheMainThreadWaitsForTheNextTick() {
+        BukkitTaskScheduler scheduler = scheduler();
+        boolean[] ran = {false};
+
+        primaryThread = true;
+        scheduler.runGlobal(() -> ran[0] = true);
+        assertFalse(ran[0]);
+        assertEquals(Arrays.asList("runTaskLater[1]"), calls);
+        tasks.get(0).run();
+        assertTrue(ran[0]);
+
+        calls.clear();
+        primaryThread = false;
+        scheduler.runGlobal(() -> { });
+        assertEquals(Arrays.asList("runTask[]"), calls);
+    }
+
+    @Test
     void aBroadcastGoesToBukkitBroadcastMessageLineByLine() {
         BukkitTaskScheduler scheduler = scheduler();
         scheduler.broadcast(Arrays.asList("PLAYER Alex BOUGHT", "", "  VIP"));
