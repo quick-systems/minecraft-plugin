@@ -606,7 +606,7 @@ class DeliveryHardeningTest {
     }
 
     @Test
-    void aCrashMidOrderResumesAfterTheLastFinishedCommand() throws IOException {
+    void aCrashMidOrderNeverRunsTheInterruptedCommandAgainAndRunsTheRest() throws IOException {
         File file = file("resume.json");
         FakeShop shop = new FakeShop().add(FakeShop.order("order_1", "Steve", "c1 {player}", "c2 {player}", "c3 {player}", "c4 {player}", "c5 {player}"));
         FakeHost host = new FakeHost();
@@ -619,10 +619,57 @@ class DeliveryHardeningTest {
 
         DeliveryJournal reopened = open(file);
         assertEquals(2, reopened.get("order_1").done);
+        assertEquals(3, reopened.get("order_1").started);
         FakeHost restarted = new FakeHost();
         assertEquals(1, engine(new FakeShop(), restarted, reopened, true).replayJournal());
-        assertEquals(Arrays.asList("c3 Steve", "c4 Steve", "c5 Steve"), restarted.dispatched);
-        assertEquals(1, count(restarted.infos, "2 already ran"));
+        // c3 was being dispatched when the server died: it may have taken effect, so it is reported, never rerun.
+        assertEquals(Arrays.asList("c4 Steve", "c5 Steve"), restarted.dispatched);
+        assertEquals(1, count(restarted.infos, "2 already ran, 1 interrupted"));
+        assertEquals(1, count(restarted.warnings, "Command 3/5 of order order_1 was running when the server stopped"));
+        assertEquals(1, count(restarted.warnings, ": c3 Steve"));
+        assertEquals(0, open(file).size());
+    }
+
+    @Test
+    void aCommandThatTookEffectRightBeforeACrashIsNotDeliveredAgainWhenADisputeOpensBeforeTheRestart() throws IOException {
+        File file = file("crash-dispute.json");
+        FakeShop shop = new FakeShop().add(FakeShop.order("order_1", "Steve", "give {player} diamond 64", "lp user {player} parent add vip"));
+        DisputingQuickshop api = new DisputingQuickshop(shop);
+        FakeHost host = new FakeHost();
+        host.online.add("Steve");
+        host.crashingAfter.add("give Steve diamond 64");
+        DeliveryEngine engine = engine(api, host, open(file), true);
+        engine.poll();
+        host.runMain();
+        host.runAsync();
+        // The diamonds are handed out, then the server dies before the journal records it.
+        assertThrows(FakeHost.Crash.class, () -> host.next(host.main).run());
+        assertEquals(Collections.singletonList("give Steve diamond 64"), host.dispatched);
+        String token = shop.tokens.get("order_1");
+        assertTrue(shop.delivered.get("order_1"));
+
+        // The buyer disputes the payment while the server is down.
+        api.disputed.add("order_1");
+        int claimsBefore = shop.claims.get();
+        FakeHost restarted = new FakeHost();
+        restarted.online.add("Steve");
+        DeliveryEngine next = engine(api, restarted, open(file), true);
+        next.replayJournal();
+        restarted.drain();
+        next.poll();
+        restarted.drain();
+
+        // The order is not handed back to quickshop, so winning the dispute cannot list it again.
+        assertEquals(claimsBefore, shop.claims.get());
+        assertTrue(shop.delivered.get("order_1"));
+        assertEquals(token, shop.tokens.get("order_1"));
+        api.disputed.remove("order_1");
+        for (int i = 0; i < 3; i++) {
+            next.poll();
+            restarted.drain();
+        }
+        assertEquals(Collections.singletonList("lp user Steve parent add vip"), restarted.dispatched);
+        assertEquals(1, count(restarted.warnings, ": give Steve diamond 64"));
         assertEquals(0, open(file).size());
     }
 

@@ -183,7 +183,10 @@ build of their own: there the jar goes on each backend server only.
 ### Velocity
 
 Put the same jar into the proxy's `plugins/` folder. Velocity 3.3 or newer
-loads it from `velocity-plugin.json`. The proxy polls, claims and journals
+loads it from `velocity-plugin.json`. The plugin itself needs Java 17, but
+Velocity sets its own minimum: Velocity 4.4.0 is built for Java 25 and does not
+start on Java 21 (`UnsupportedClassVersionError`, class file version 69), so run
+the proxy on the Java its release asks for. Tested on Velocity 3.5.1 and 4.4.0. The proxy polls, claims and journals
 orders exactly like a server, with the same `config.yml` keys in
 `plugins/quickshop/` on the proxy, and runs each command on the proxy console.
 Use it for products whose commands are proxy commands, such as
@@ -296,9 +299,18 @@ nickname is never claimed or run. It stays undelivered and is logged once.
 many of them have run, and is removed once all of them have run. The progress
 of each command goes to `delivery-journal.json.progress` next to it, and
 `delivery-journal.json.lock` keeps two plugin instances from writing at once.
-If the server stops or crashes in between, the plugin carries on with the
-leftover entries on the next start from the first command that has not run
-yet, and logs each one. With `deliverToOfflinePlayers: false` a leftover entry,
+Before each command runs, the plugin also writes that it started it. If the
+server stops or crashes in between, the plugin carries on with the leftover
+entries on the next start from the first command that has not run yet, and
+logs each one. A command that was running when the server stopped may or may
+not have taken effect, so it is never run again: the plugin logs a warning
+with the exact command so you can check it and run it by hand if needed. Such
+an order is also never handed back to quickshop, so a payment dispute opened
+while the server was down cannot list it for delivery a second time. Every
+command therefore runs at most once when the server process crashes or is
+killed. The journal is written with each command without waiting for the disk,
+so after a power cut or an operating system crash the last lines can be lost
+and the last command may run again. With `deliverToOfflinePlayers: false` a leftover entry,
 or an order whose buyer left between the claim and the delivery, waits until
 its buyer is online.
 
