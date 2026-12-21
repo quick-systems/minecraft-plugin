@@ -20,6 +20,8 @@ final class FakeHost implements DeliveryEngine.Host {
     final Set<String> failing = new HashSet<>();
     final Set<String> throwing = new HashSet<>();
     final Set<String> crashing = new HashSet<>();
+    // The server dies right after the command took effect, before the plugin could record it.
+    final Set<String> crashingAfter = new HashSet<>();
     boolean enabled = true;
     Consumer<String> onAnnounce;
 
@@ -74,6 +76,7 @@ final class FakeHost implements DeliveryEngine.Host {
         if (crashing.contains(command)) throw new Crash();
         if (throwing.contains(command)) throw new IllegalStateException("boom");
         dispatched.add(command);
+        if (crashingAfter.contains(command)) throw new Crash();
         return !failing.contains(command);
     }
 

@@ -659,7 +659,7 @@ public final class DeliveryEngine {
     }
 
     private static boolean held(DeliveryJournal.Entry entry, Settings current) {
-        return !current.deliverToOffline && entry.nickname != null && !entry.nickname.isEmpty() && entry.done == 0;
+        return !current.deliverToOffline && entry.nickname != null && !entry.nickname.isEmpty() && !entry.begun();
     }
 
     // An order that waited in the journal is claimed again before it runs, since it may
@@ -688,6 +688,7 @@ public final class DeliveryEngine {
                 }
                 Integer already = ran.get(id);
                 int done = Math.max(entry.done, already == null ? 0 : already);
+                if (entry.started > done) done = interrupted(entry, done);
                 if (done == 0 && !forced.contains(id) && waiting(entry, current)) {
                     host.debug("Order " + id + " waits until " + entry.nickname + " is online.");
                     release(id);
@@ -705,6 +706,7 @@ public final class DeliveryEngine {
                 int total = entry.commands.size();
                 int start = done;
                 while (done < total && budget > 0 && !stopped.get()) {
+                    mark(id, done + 1);
                     runCommand(id, done, entry.commands);
                     done++;
                     budget--;
@@ -735,6 +737,27 @@ public final class DeliveryEngine {
             if (!host.dispatch(command)) host.warn(label + " failed: " + command);
         } catch (RuntimeException e) {
             host.warn(label + " threw " + e + ": " + command);
+        }
+    }
+
+    // A command whose dispatch began before a crash may or may not have taken effect. It is never run
+    // again, so a crash cannot deliver it twice; the owner is told exactly which command to check.
+    private int interrupted(DeliveryJournal.Entry entry, int done) {
+        for (int index = done; index < entry.started; index++) {
+            host.warn("Command " + (index + 1) + "/" + entry.commands.size() + " of order " + entry.id
+                    + " was running when the server stopped, so it may or may not have taken effect. It is not run again,"
+                    + " so the order cannot be delivered twice. Check it and run it by hand if it did not: " + entry.commands.get(index));
+        }
+        ran.put(entry.id, entry.started);
+        checkpoint(entry.id, entry.started);
+        return entry.started;
+    }
+
+    private void mark(String id, int count) {
+        try {
+            journal.started(id, count);
+        } catch (IOException e) {
+            reportOnce("started|" + id, "Could not record in the delivery journal that order " + id + " started a command, a crash right now could run it again: " + e.getMessage());
         }
     }
 
@@ -799,7 +822,7 @@ public final class DeliveryEngine {
                 }
                 continue;
             }
-            if (unconfirmedHold(entry, entry.done)) {
+            if (unconfirmedHold(entry, entry.started)) {
                 host.info("Confirming order " + entry.id + " left in the delivery journal with quickshop before its " + entry.commands.size() + " commands run.");
                 try {
                     host.runAsync(() -> reconfirm(entry, false));
@@ -810,7 +833,8 @@ public final class DeliveryEngine {
                 continue;
             }
             host.info("Delivering order " + entry.id + " left in the delivery journal (" + entry.commands.size() + " commands"
-                    + (entry.done > 0 ? ", " + entry.done + " already ran" : "") + ").");
+                    + (entry.done > 0 ? ", " + entry.done + " already ran" : "")
+                    + (entry.started > entry.done ? ", " + (entry.started - entry.done) + " interrupted" : "") + ").");
             queued.add(entry.id);
             ready++;
         }

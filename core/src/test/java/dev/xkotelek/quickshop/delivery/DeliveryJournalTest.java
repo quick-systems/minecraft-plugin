@@ -112,4 +112,34 @@ class DeliveryJournalTest {
         long expected = DeliveryJournal.journalBytes(Arrays.asList(DeliveryJournal.bytes(a), DeliveryJournal.bytes(b)));
         assertEquals(expected, Files.size(file().toPath()));
     }
+
+    @Test
+    void aStartedCommandSurvivesAReopenAndACompaction(@TempDir Path tmp) throws IOException {
+        File file = tmp.resolve("started.json").toFile();
+        DeliveryJournal journal = new DeliveryJournal(file);
+        journal.load();
+        journal.add("order_1", Arrays.asList("c1", "c2", "c3"));
+        journal.progress("order_1", 1);
+        journal.started("order_1", 2);
+
+        DeliveryJournal reopened = new DeliveryJournal(file);
+        reopened.load();
+        assertEquals(1, reopened.get("order_1").done);
+        assertEquals(2, reopened.get("order_1").started);
+        assertTrue(reopened.get("order_1").begun());
+
+        // A full rewrite folds the progress lines into the journal and keeps the marker.
+        reopened.add("order_2", Arrays.asList("x"));
+        DeliveryJournal compacted = new DeliveryJournal(file);
+        compacted.load();
+        assertEquals(1, compacted.get("order_1").done);
+        assertEquals(2, compacted.get("order_1").started);
+        assertFalse(compacted.get("order_2").begun());
+
+        compacted.progress("order_1", 2);
+        DeliveryJournal finished = new DeliveryJournal(file);
+        finished.load();
+        assertEquals(2, finished.get("order_1").started);
+        assertEquals(2, finished.get("order_1").done);
+    }
 }

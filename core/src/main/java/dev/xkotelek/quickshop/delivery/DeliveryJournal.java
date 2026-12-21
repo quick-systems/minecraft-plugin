@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 public final class DeliveryJournal {
     public static final int MAX_ENTRIES = 256;
@@ -45,13 +46,19 @@ public final class DeliveryJournal {
         public final boolean broadcast;
         public final List<String> commands;
         public final int done;
+        // Commands whose dispatch began: written before each command runs, so after a crash
+        // started > done means command `done` may or may not have taken effect.
+        public final int started;
         public final String shop;
-
         public Entry(String id, State state, String token, String nickname, String product, boolean broadcast, List<String> commands, int done) {
             this(id, state, token, nickname, product, broadcast, commands, done, null);
         }
 
         public Entry(String id, State state, String token, String nickname, String product, boolean broadcast, List<String> commands, int done, String shop) {
+            this(id, state, token, nickname, product, broadcast, commands, done, shop, done);
+        }
+
+        public Entry(String id, State state, String token, String nickname, String product, boolean broadcast, List<String> commands, int done, String shop, int started) {
             this.id = id;
             this.state = state;
             this.token = token;
@@ -60,15 +67,26 @@ public final class DeliveryJournal {
             this.broadcast = broadcast;
             this.commands = Collections.unmodifiableList(new ArrayList<>(commands));
             this.done = Math.max(0, Math.min(done, this.commands.size()));
+            this.started = Math.max(this.done, Math.min(started, this.commands.size()));
             this.shop = shop == null || shop.isEmpty() ? null : shop;
         }
 
+        /** Whether any command of this order ran, or may have run before a crash. */
+        public boolean begun() {
+            return started > 0;
+        }
+
         Entry withState(State next) {
-            return new Entry(id, next, token, nickname, product, broadcast, commands, done, shop);
+            return new Entry(id, next, token, nickname, product, broadcast, commands, done, shop, started);
         }
 
         Entry withDone(int next) {
-            return new Entry(id, state, token, nickname, product, broadcast, commands, Math.max(done, next), shop);
+            int value = Math.max(done, next);
+            return new Entry(id, state, token, nickname, product, broadcast, commands, value, shop, Math.max(started, value));
+        }
+
+        Entry withStarted(int next) {
+            return new Entry(id, state, token, nickname, product, broadcast, commands, done, shop, Math.max(started, next));
         }
     }
 
@@ -182,20 +200,30 @@ public final class DeliveryJournal {
 
     // One appended line per command instead of a full rewrite. The next rewrite folds the lines in.
     public void progress(String orderId, int done) throws IOException {
+        append(orderId, String.valueOf(done), entry -> entry.withDone(done));
+    }
+
+    // Written before command `count` (1-based) is dispatched. A crash before the matching progress line
+    // leaves started > done, so a restart knows that command may already have taken effect.
+    public void started(String orderId, int count) throws IOException {
+        append(orderId, "+" + count, entry -> entry.withStarted(count));
+    }
+
+    private void append(String orderId, String value, UnaryOperator<Entry> update) throws IOException {
         boolean compact;
         synchronized (FILE_LOCK) {
             synchronized (this) {
                 if (closed) throw new IOException("delivery journal is closed");
                 try (FileChannel channel = openLock();
                      FileLock ignored = channel.lock()) {
-                    byte[] line = (orderId + " " + done + "\n").getBytes(StandardCharsets.UTF_8);
+                    byte[] line = (orderId + " " + value + "\n").getBytes(StandardCharsets.UTF_8);
                     try (FileChannel out = FileChannel.open(progress, StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE)) {
                         ByteBuffer buffer = ByteBuffer.wrap(line);
                         while (buffer.hasRemaining()) out.write(buffer);
                         compact = out.size() > MAX_PROGRESS_BYTES;
                     }
                     Entry entry = entries.get(orderId);
-                    if (entry != null) entries.put(orderId, entry.withDone(done));
+                    if (entry != null) entries.put(orderId, update.apply(entry));
                 }
             }
         }
@@ -265,8 +293,13 @@ public final class DeliveryJournal {
                 if (space < 1) continue;
                 Entry entry = read.get(line.substring(0, space));
                 if (entry == null) continue;
+                String value = line.substring(space + 1).trim();
                 try {
-                    read.put(entry.id, entry.withDone(Integer.parseInt(line.substring(space + 1).trim())));
+                    if (value.startsWith("+")) {
+                        read.put(entry.id, entry.withStarted(Integer.parseInt(value.substring(1))));
+                    } else {
+                        read.put(entry.id, entry.withDone(Integer.parseInt(value)));
+                    }
                 } catch (NumberFormatException ignored) {
                 }
             }
@@ -287,9 +320,14 @@ public final class DeliveryJournal {
             done = Integer.parseInt(Json.string(item, "done", "0"));
         } catch (NumberFormatException ignored) {
         }
+        int started = done;
+        try {
+            started = Integer.parseInt(Json.string(item, "started", String.valueOf(done)));
+        } catch (NumberFormatException ignored) {
+        }
         Boolean broadcast = Json.bool(item, "broadcast");
         return new Entry(id, state, Json.string(item, "token", null), Json.string(item, "nickname", null),
-                Json.string(item, "product", null), broadcast != null && broadcast, resolved, done, Json.string(item, "shop", null));
+                Json.string(item, "product", null), broadcast != null && broadcast, resolved, done, Json.string(item, "shop", null), started);
     }
 
     public static long bytes(Entry entry) {
@@ -319,6 +357,7 @@ public final class DeliveryJournal {
         for (String command : entry.commands) commands.add(new JsonPrimitive(command));
         item.add("commands", commands);
         item.addProperty("done", entry.done);
+        if (entry.started > entry.done) item.addProperty("started", entry.started);
         return item;
     }
 
