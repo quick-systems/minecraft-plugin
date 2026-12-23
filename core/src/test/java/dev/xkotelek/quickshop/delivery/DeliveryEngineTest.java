@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DeliveryEngineTest {
@@ -178,7 +179,7 @@ class DeliveryEngineTest {
                 "give Alex apple", "eco give Alex 10"), host.dispatched);
         assertEquals(1, count(host, "Command 2/4 of order order_1 failed"));
         assertEquals(1, count(host, "Command 3/4 of order order_1 threw"));
-        assertEquals(Arrays.asList("Steve:Rank", "Alex:Rank"), host.announced);
+        assertEquals(Collections.singletonList("Alex:Rank"), host.announced, "an order with a failed command is not announced");
     }
 
     @Test
@@ -347,7 +348,25 @@ class DeliveryEngineTest {
         host.drain();
         assertEquals(Collections.singletonList("order_1~2|Command 2/3 failed or is unknown: broken Steve"), shop.failures);
         assertEquals(Arrays.asList("order_1~2", "order_2"), shop.claimed);
-        assertEquals(Arrays.asList("Steve:Rank", "Alex:Rank"), host.announced);
+        assertEquals(Collections.singletonList(shop.tokens.get("order_1~2")), shop.failureTokens, "the report carries the claim token of the part");
+        assertEquals(Collections.singletonList("Alex:Rank"), host.announced, "an order with a failed command is not announced");
+    }
+
+    @Test
+    void aFailureReadFromTheFeedbackIsReportedWithTheClaimTokenAndNotAnnounced() throws IOException {
+        FakeShop shop = new FakeShop()
+                .add(FakeShop.order("order_1", "Steve", "give {player} diamond 2.00", "say {player}"))
+                .add(FakeShop.order("order_2", "Alex", "give {player} diamond 2"));
+        FakeHost host = new FakeHost();
+        host.feedbackFailures.put("give Steve diamond 2.00", "failed with \"Invalid integer '2.00'\"");
+        engine(shop, host).poll();
+        host.drain();
+        assertEquals(Arrays.asList("give Steve diamond 2.00", "say Steve", "give Alex diamond 2"), host.dispatched, "the other commands still run");
+        assertEquals(Collections.singletonList("order_1|Command 1/2 failed with \"Invalid integer '2.00'\": give Steve diamond 2.00"), shop.failures);
+        assertNotNull(shop.tokens.get("order_1"));
+        assertEquals(Collections.singletonList(shop.tokens.get("order_1")), shop.failureTokens);
+        assertEquals(Collections.singletonList("Alex:Rank"), host.announced);
+        assertTrue(host.warnings.stream().anyMatch(line -> line.contains("order_1 finished with a failed command")));
     }
 
     @Test
@@ -373,9 +392,10 @@ class DeliveryEngineTest {
         engine.poll();
         host.drain();
         assertEquals(2, shop.failures.size());
-        assertEquals(Arrays.asList("Steve:Rank", "Alex:Rank"), host.announced);
-        assertEquals(2, count(host, "failed: broken"));
-        assertEquals(2, host.warnings.size());
+        assertEquals(Collections.emptyList(), host.announced);
+        assertEquals(2, count(host, "failed or is unknown: broken"));
+        assertEquals(2, count(host, "finished with a failed command"));
+        assertEquals(4, host.warnings.size());
         assertEquals(2, host.debugs.stream().filter(d -> d.contains("Could not report the failed command")).count());
         engine.poll();
         host.drain();

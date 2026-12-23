@@ -25,6 +25,7 @@ final class FakeShop implements DeliveryEngine.Api {
     final Set<String> disputed = new HashSet<>();
     boolean legacyComplete = false;
     final List<String> failures = new ArrayList<>();
+    final List<String> failureTokens = new ArrayList<>();
     int failStatus = 200;
     boolean failThrows = false;
 
@@ -113,7 +114,13 @@ final class FakeShop implements DeliveryEngine.Api {
 
     @Override
     public synchronized int reportFailure(String shopId, String orderId, String error) throws Exception {
+        return reportFailure(shopId, orderId, null, error);
+    }
+
+    @Override
+    public synchronized int reportFailure(String shopId, String orderId, String claimToken, String error) throws Exception {
         failures.add(orderId + "|" + error);
+        failureTokens.add(claimToken);
         if (failThrows) throw new java.io.IOException("connection refused");
         return failStatus;
     }

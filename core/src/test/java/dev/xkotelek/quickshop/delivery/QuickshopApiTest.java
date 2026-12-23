@@ -184,6 +184,19 @@ class QuickshopApiTest {
     }
 
     @Test
+    void aFailureReportCarriesTheClaimTokenWhenThereIsOne() throws Exception {
+        QuickshopApi api = new QuickshopApi(base);
+        api.configure("shop_1", "secret", "");
+        answer = "{\"recorded\":true}";
+        assertEquals(200, api.reportFailure(null, "order_1~2", "tok-1234567890abcdef", "Command 1/1 failed with \"Invalid integer '2.00'\": give Steve diamond 2.00"));
+        JsonObject body = Json.parseObject(requests.get(0).substring(requests.get(0).indexOf('{')));
+        assertEquals(4, body.size());
+        assertEquals("order_1~2", Json.string(body, "order_id", null));
+        assertEquals("tok-1234567890abcdef", Json.string(body, "claim_token", null));
+        assertEquals(3, Json.parseObject(QuickshopApi.failureBody("shop_1", "order_1", null, "boom", "secret")).size(), "no token, no claim_token field");
+    }
+
+    @Test
     void theErrorIsShortOneLineAndNeverHoldsTheKey() {
         String body = QuickshopApi.failureBody("shop_1", "order_1", "eco give Steve 10 secret-key\nsecond line", "secret-key");
         JsonObject parsed = Json.parseObject(body);

@@ -26,6 +26,7 @@ public class PurchaseManager implements DeliveryEngine.Host {
     private final TaskScheduler scheduler;
     private final QuickshopApi api = new QuickshopApi();
     private final DeliveryEngine engine;
+    private final CommandRunner commands;
 
     private volatile boolean debug;
     private volatile ServerStats stats;
@@ -47,9 +48,11 @@ public class PurchaseManager implements DeliveryEngine.Host {
                     + ". Fix or move the file and restart the server. Orders are not delivered until then.");
         }
         this.engine = created;
+        this.commands = new CommandRunner(plugin.getLogger());
         api.stats(() -> stats);
         refreshStats();
         reload();
+        debug("Delivery commands run through " + commands.mode() + ".");
     }
 
     // Runs on the main thread, or Folia's global region, and caches the figures the async poll
@@ -105,6 +108,7 @@ public class PurchaseManager implements DeliveryEngine.Host {
 
     public void stop() {
         if (engine != null) engine.stop(STOP_WAIT_MS);
+        commands.close();
     }
 
     @Override
@@ -126,7 +130,13 @@ public class PurchaseManager implements DeliveryEngine.Host {
 
     @Override
     public boolean dispatch(String command) {
-        return Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command);
+        return execute(command) == null;
+    }
+
+    // Vanilla commands report success to Bukkit even when they fail, so the runner reads their feedback.
+    @Override
+    public String execute(String command) {
+        return commands.run(command);
     }
 
     @Override

@@ -90,14 +90,26 @@ public final class QuickshopApi implements DeliveryEngine.Api {
 
     @Override
     public int reportFailure(String shop, String orderId, String error) throws Exception {
-        String body = failureBody(shop == null || shop.isEmpty() ? shopId : shop, orderId, error, apiKey);
+        return reportFailure(shop, orderId, null, error);
+    }
+
+    @Override
+    public int reportFailure(String shop, String orderId, String claimToken, String error) throws Exception {
+        String body = failureBody(shop == null || shop.isEmpty() ? shopId : shop, orderId, claimToken, error, apiKey);
         return Http.api("POST", baseUrl + "/api/plugin/orders/fail", apiKey, body).status;
     }
 
     static String failureBody(String shopId, String orderId, String error, String apiKey) {
+        return failureBody(shopId, orderId, null, error, apiKey);
+    }
+
+    // The claim token lets quickshop turn the claimed (delivered) order back into a failed one. Without it the
+    // report only informs the seller about an order that is still waiting.
+    static String failureBody(String shopId, String orderId, String claimToken, String error, String apiKey) {
         JsonObject payload = new JsonObject();
         payload.addProperty("shop_id", shopId);
         payload.addProperty("order_id", orderId);
+        if (claimToken != null && !claimToken.isEmpty()) payload.addProperty("claim_token", claimToken);
         payload.addProperty("error", failureMessage(error, apiKey));
         return Json.toJson(payload);
     }

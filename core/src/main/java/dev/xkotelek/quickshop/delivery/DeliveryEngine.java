@@ -49,6 +49,12 @@ public final class DeliveryEngine {
         default int reportFailure(String shopId, String orderId, String error) throws Exception {
             return 0;
         }
+
+        // The same report with the claim token of the order (or of its part), so quickshop can trust that it comes
+        // from the server that claimed it and turn the claimed order back into a failed one.
+        default int reportFailure(String shopId, String orderId, String claimToken, String error) throws Exception {
+            return reportFailure(shopId, orderId, error);
+        }
     }
 
     public interface Host {
@@ -59,6 +65,12 @@ public final class DeliveryEngine {
         boolean isOnline(String nickname);
 
         boolean dispatch(String command);
+
+        // Runs a command and returns null when it worked, or a short reason when it failed. A host that can read
+        // the command's feedback overrides this; the default only knows what dispatch() returns.
+        default String execute(String command) {
+            return dispatch(command) ? null : "failed or is unknown";
+        }
 
         void announce(String nickname, String item, boolean broadcast);
 
@@ -104,6 +116,7 @@ public final class DeliveryEngine {
     private final AtomicBoolean legacyBlockedReported = new AtomicBoolean(false);
     private final AtomicBoolean truncatedReported = new AtomicBoolean(false);
     private final Set<String> failuresReported = bounded(RECENT_LIMIT);
+    private final Set<String> failedOrders = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean failEndpointMissing = new AtomicBoolean(false);
     private final Set<String> forced = ConcurrentHashMap.newKeySet();
     private final Set<String> confirmed = ConcurrentHashMap.newKeySet();
@@ -744,12 +757,15 @@ public final class DeliveryEngine {
         String step = "Command " + (index + 1) + "/" + commands.size();
         String label = step + " of order " + entry.id;
         try {
-            if (!host.dispatch(command)) {
-                host.warn(label + " failed: " + command);
-                reportFailure(entry, step + " failed or is unknown: " + command);
+            String failure = host.execute(command);
+            if (failure != null) {
+                host.warn(label + " " + failure + ": " + command);
+                failedOrders.add(entry.id);
+                reportFailure(entry, step + " " + failure + ": " + command);
             }
         } catch (RuntimeException e) {
             host.warn(label + " threw " + e + ": " + command);
+            failedOrders.add(entry.id);
             reportFailure(entry, step + " threw " + e + ": " + command);
         }
     }
@@ -759,15 +775,15 @@ public final class DeliveryEngine {
     private void reportFailure(DeliveryJournal.Entry entry, String error) {
         if (!failuresReported.add(entry.id)) return;
         try {
-            host.runAsync(() -> sendFailure(entry.shop, entry.id, error));
+            host.runAsync(() -> sendFailure(entry.shop, entry.id, entry.token, error));
         } catch (RuntimeException e) {
             host.debug("Could not report the failed command of order " + entry.id + " to quickshop: " + e);
         }
     }
 
-    private void sendFailure(String shop, String id, String error) {
+    private void sendFailure(String shop, String id, String token, String error) {
         try {
-            int status = api.reportFailure(shop, id, error);
+            int status = api.reportFailure(shop, id, token, error);
             if (status == 404) {
                 if (failEndpointMissing.compareAndSet(false, true)) {
                     host.debug("quickshop answered 404 to the failure report of order " + id + ", it may run an older version without failure reports.");
@@ -815,8 +831,16 @@ public final class DeliveryEngine {
         if (finished.isEmpty()) return;
         List<String> ids = new ArrayList<>();
         for (DeliveryJournal.Entry entry : finished) {
-            host.debug("Order " + entry.id + " delivered (" + entry.commands.size() + " commands).");
-            if (entry.nickname != null && !entry.nickname.isEmpty()) {
+            // A failed command leaves the order failed in quickshop, so the buyer is not told it was bought.
+            boolean failed = failedOrders.remove(entry.id);
+            failuresReported.remove(entry.id);
+            if (failed) {
+                host.warn("Order " + entry.id + " finished with a failed command, so the bought message is not sent."
+                        + " quickshop shows the error, and the seller can retry the order or mark it delivered.");
+            } else {
+                host.debug("Order " + entry.id + " delivered (" + entry.commands.size() + " commands).");
+            }
+            if (!failed && entry.nickname != null && !entry.nickname.isEmpty()) {
                 try {
                     host.announce(entry.nickname, entry.product == null ? "unknown product" : entry.product, entry.broadcast);
                 } catch (RuntimeException e) {

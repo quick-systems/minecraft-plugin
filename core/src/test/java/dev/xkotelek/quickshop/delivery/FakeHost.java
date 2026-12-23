@@ -4,8 +4,10 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -19,6 +21,7 @@ final class FakeHost implements DeliveryEngine.Host {
     final List<String> debugs = Collections.synchronizedList(new ArrayList<String>());
     final Set<String> online = new HashSet<>();
     final Set<String> failing = new HashSet<>();
+    final Map<String, String> feedbackFailures = new HashMap<>();
     final Set<String> throwing = new HashSet<>();
     final Set<String> crashing = new HashSet<>();
     // The server dies right after the command took effect, before the plugin could record it.
@@ -70,6 +73,14 @@ final class FakeHost implements DeliveryEngine.Host {
     @Override
     public boolean isOnline(String nickname) {
         return online.contains(nickname);
+    }
+
+    @Override
+    public String execute(String command) {
+        String failure = feedbackFailures.get(command);
+        if (failure == null) return DeliveryEngine.Host.super.execute(command);
+        dispatched.add(command);
+        return failure;
     }
 
     @Override
