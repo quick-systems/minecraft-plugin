@@ -2,14 +2,18 @@ package dev.xkotelek.quickshop.delivery;
 
 import com.google.gson.JsonObject;
 
+import java.util.function.Supplier;
+
 // The quickshop plugin API, the same on every platform.
 public final class QuickshopApi implements DeliveryEngine.Api {
     public static final String BASE_URL = "https://quickshop.kotelek.dev";
+    public static final int MAX_ERROR_LENGTH = 300;
 
     private final String baseUrl;
     private volatile String shopId = "";
     private volatile String apiKey = "";
     private volatile String serverIp = "";
+    private volatile Supplier<ServerStats> stats = () -> null;
 
     public QuickshopApi() {
         this(BASE_URL);
@@ -23,6 +27,12 @@ public final class QuickshopApi implements DeliveryEngine.Api {
         this.shopId = shopId == null ? "" : shopId;
         this.apiKey = apiKey == null ? "" : apiKey;
         this.serverIp = serverIp == null ? "" : serverIp.trim();
+    }
+
+    // Heartbeat figures for the poll. The supplier runs on the poll thread, so it must only return
+    // values that are safe to read there, such as figures cached on the main thread.
+    public void stats(Supplier<ServerStats> stats) {
+        this.stats = stats == null ? () -> null : stats;
     }
 
     public boolean configured() {
@@ -40,6 +50,7 @@ public final class QuickshopApi implements DeliveryEngine.Api {
         String ip = serverIp;
         if (!ip.isEmpty()) url += "&ip=" + Http.encode(ip);
         if (cursor != null) url += "&cursor=" + Http.encode(cursor);
+        else url += statsQuery();
         Http.Response response = Http.api("GET", url, apiKey, null, true).throwIfRateLimited();
         if (response.truncated) return OrderPage.parseTruncated(response.status, response.body);
         return OrderPage.parse(response.status, response.body);
@@ -65,6 +76,44 @@ public final class QuickshopApi implements DeliveryEngine.Api {
         String body = ClaimResult.requestBody(shop == null || shop.isEmpty() ? shopId : shop, orderId, claimToken);
         Http.Response response = Http.api("POST", baseUrl + "/api/plugin/orders/complete", apiKey, body).throwIfRateLimited();
         return ClaimResult.parse(response.status, response.body);
+    }
+
+    // Sent once per poll with the first page. Never fails the poll: unreadable figures are left out.
+    String statsQuery() {
+        try {
+            ServerStats current = stats.get();
+            return current == null ? "" : current.query();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    @Override
+    public int reportFailure(String shop, String orderId, String error) throws Exception {
+        String body = failureBody(shop == null || shop.isEmpty() ? shopId : shop, orderId, error, apiKey);
+        return Http.api("POST", baseUrl + "/api/plugin/orders/fail", apiKey, body).status;
+    }
+
+    static String failureBody(String shopId, String orderId, String error, String apiKey) {
+        JsonObject payload = new JsonObject();
+        payload.addProperty("shop_id", shopId);
+        payload.addProperty("order_id", orderId);
+        payload.addProperty("error", failureMessage(error, apiKey));
+        return Json.toJson(payload);
+    }
+
+    // At most MAX_ERROR_LENGTH characters on one line, with the API key masked should it ever appear.
+    static String failureMessage(String error, String apiKey) {
+        String message = error == null || error.trim().isEmpty() ? "Command failed" : error;
+        if (apiKey != null && !apiKey.isEmpty()) message = message.replace(apiKey, "***");
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < message.length(); i++) {
+            char c = message.charAt(i);
+            out.append(Character.isISOControl(c) ? ' ' : c);
+        }
+        String clean = out.toString().trim();
+        if (clean.length() > MAX_ERROR_LENGTH) clean = clean.substring(0, MAX_ERROR_LENGTH - 3) + "...";
+        return clean;
     }
 
     public static Connection test(String shopId, String apiKey) {

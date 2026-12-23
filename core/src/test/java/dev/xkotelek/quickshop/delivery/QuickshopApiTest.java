@@ -122,4 +122,77 @@ class QuickshopApiTest {
 
         assertEquals(QuickshopApi.Connection.Status.ERROR, QuickshopApi.test("http://127.0.0.1:1", "shop_1", "secret").status);
     }
+
+    @Test
+    void theFirstPageCarriesTheServerStatsAndLaterPagesDoNot() throws Exception {
+        QuickshopApi api = new QuickshopApi(base);
+        api.configure("shop_1", "secret", "");
+        api.stats(() -> new ServerStats(5, 20, "Paper 1.21.4", "1.9.2"));
+        api.fetch(null);
+        api.fetch("c2", 10);
+        assertEquals("GET /api/plugin/orders/undelivered?shop_id=shop_1&limit=50&players=5&max_players=20&platform=Paper+1.21.4&version=1.9.2 key=secret", requests.get(0));
+        assertEquals("GET /api/plugin/orders/undelivered?shop_id=shop_1&limit=10&cursor=c2 key=secret", requests.get(1));
+    }
+
+    @Test
+    void statsThatCannotBeReadNeverFailThePoll() throws Exception {
+        QuickshopApi api = new QuickshopApi(base);
+        api.configure("shop_1", "secret", "");
+        api.stats(() -> {
+            throw new IllegalStateException("not on the main thread");
+        });
+        api.fetch(null);
+        api.stats(() -> null);
+        api.fetch(null);
+        api.stats(() -> new ServerStats(null, null, "Velocity 3.4.0", null));
+        api.fetch(null);
+        assertEquals("GET /api/plugin/orders/undelivered?shop_id=shop_1&limit=50 key=secret", requests.get(0));
+        assertEquals("GET /api/plugin/orders/undelivered?shop_id=shop_1&limit=50 key=secret", requests.get(1));
+        assertEquals("GET /api/plugin/orders/undelivered?shop_id=shop_1&limit=50&platform=Velocity+3.4.0 key=secret", requests.get(2));
+    }
+
+    @Test
+    void aFailureReportPostsTheShopTheOrderAndTheError() throws Exception {
+        QuickshopApi api = new QuickshopApi(base);
+        api.configure("shop_new", "secret", "");
+        answer = "{\"recorded\":true}";
+        assertEquals(200, api.reportFailure("shop_old", "order_1~2", "Command 1/2 failed or is unknown: give Steve diamond"));
+        assertEquals(200, api.reportFailure(null, "order_2", "boom"));
+        assertTrue(requests.get(0).startsWith("POST /api/plugin/orders/fail key=secret {"));
+        JsonObject first = Json.parseObject(requests.get(0).substring(requests.get(0).indexOf('{')));
+        JsonObject second = Json.parseObject(requests.get(1).substring(requests.get(1).indexOf('{')));
+        assertEquals(3, first.size());
+        assertEquals("shop_old", Json.string(first, "shop_id", null));
+        assertEquals("order_1~2", Json.string(first, "order_id", null));
+        assertEquals("Command 1/2 failed or is unknown: give Steve diamond", Json.string(first, "error", null));
+        assertEquals("shop_new", Json.string(second, "shop_id", null));
+    }
+
+    @Test
+    void aFailureReportAnswersWithTheStatusInsteadOfThrowing() throws Exception {
+        QuickshopApi api = new QuickshopApi(base);
+        api.configure("shop_1", "secret", "");
+        status = 404;
+        answer = "{\"error\":true}";
+        assertEquals(404, api.reportFailure(null, "order_1", "boom"));
+        status = 409;
+        answer = "{\"error\":true,\"already_delivered\":true}";
+        assertEquals(409, api.reportFailure(null, "order_1", "boom"));
+        status = 429;
+        retryAfter = "30";
+        assertEquals(429, api.reportFailure(null, "order_1", "boom"));
+    }
+
+    @Test
+    void theErrorIsShortOneLineAndNeverHoldsTheKey() {
+        String body = QuickshopApi.failureBody("shop_1", "order_1", "eco give Steve 10 secret-key\nsecond line", "secret-key");
+        JsonObject parsed = Json.parseObject(body);
+        assertEquals("eco give Steve 10 *** second line", Json.string(parsed, "error", null));
+        StringBuilder huge = new StringBuilder();
+        for (int i = 0; i < 1000; i++) huge.append('x');
+        String message = QuickshopApi.failureMessage(huge.toString(), "");
+        assertEquals(QuickshopApi.MAX_ERROR_LENGTH, message.length());
+        assertTrue(message.endsWith("..."));
+        assertEquals("Command failed", QuickshopApi.failureMessage(" ", "key"));
+    }
 }

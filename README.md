@@ -115,8 +115,8 @@ ID in `shopId`:
 | Account key | **Account**, Credentials, **New credential** | Every shop you own or help run, including shops added later |
 
 A key is shown in full only once, when it is created, so copy it right away.
-It can only list a shop's undelivered orders, claim them and test the
-connection. It cannot change products, refund or see payouts. A shop key used
+It can only list a shop's undelivered orders, claim them, report a failed
+command and test the connection. It cannot change products, refund or see payouts. A shop key used
 with another shop's `shopId`, or an account key for a shop you no longer own or
 help run, is refused with `No shop with that id for this key`, and
 `/quickshop test` reports a failed connection. An account holds at most 10
@@ -335,6 +335,26 @@ still running, and an instance that has been stopped never writes the journal
 again. Do not edit the file while the server is running. If it cannot be read
 or holds more than it allows, the plugin logs an error, leaves the file as it
 is and delivers nothing until the file is fixed or moved away.
+
+### Server stats and failure reports
+
+The first page of every poll (`GET /api/plugin/orders/undelivered`) also sends
+`players`, `max_players`, `platform` (such as `Paper 1.21.4`, `Folia 1.21` or
+`Velocity 3.4.0`) and `version` (the plugin version), so the shop dashboard can
+show the server as online. On Spigot, Paper and Folia the player counts are
+read on the main thread, or Folia's global region, and cached for the async
+poll; on Velocity the proxy's player count and its configured `show-max-players`
+are read directly. A value that cannot be read is left out, and a quickshop
+that does not know these parameters ignores them.
+
+When a product command fails (the server does not know it, it returns false or
+it throws), the plugin still logs the warning as before and also sends one
+`POST /api/plugin/orders/fail` with the shop, the order id and a short error of
+at most 300 characters. It runs on the async thread, at most once per order
+for as long as the server runs, and is never retried. Its answer, including a
+404 from an older quickshop, a 409 or a 429, never changes the delivery: the
+order is already claimed and its other commands run as usual. A 404 is logged
+once and only with `debug: true`.
 
 ### Rate limits
 

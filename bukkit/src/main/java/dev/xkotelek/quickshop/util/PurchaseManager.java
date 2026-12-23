@@ -5,6 +5,7 @@ import dev.xkotelek.quickshop.delivery.DeliveryEngine;
 import dev.xkotelek.quickshop.delivery.DeliveryJournal;
 import dev.xkotelek.quickshop.delivery.Http;
 import dev.xkotelek.quickshop.delivery.QuickshopApi;
+import dev.xkotelek.quickshop.delivery.ServerStats;
 import dev.xkotelek.quickshop.QuickshopPlugin;
 import dev.xkotelek.quickshop.scheduler.TaskScheduler;
 import org.bukkit.Bukkit;
@@ -27,6 +28,9 @@ public class PurchaseManager implements DeliveryEngine.Host {
     private final DeliveryEngine engine;
 
     private volatile boolean debug;
+    private volatile ServerStats stats;
+    private String platform;
+    private String version;
     private volatile List<String> boughtMessages = Collections.emptyList();
 
     public PurchaseManager(QuickshopPlugin plugin, TaskScheduler scheduler) {
@@ -43,7 +47,26 @@ public class PurchaseManager implements DeliveryEngine.Host {
                     + ". Fix or move the file and restart the server. Orders are not delivered until then.");
         }
         this.engine = created;
+        api.stats(() -> stats);
+        refreshStats();
         reload();
+    }
+
+    // Runs on the main thread, or Folia's global region, and caches the figures the async poll
+    // sends. The poll thread never touches the Bukkit API for them.
+    private void refreshStats() {
+        try {
+            if (platform == null) {
+                String name = Bukkit.getName();
+                String full = Bukkit.getVersion();
+                if ("CraftBukkit".equals(name) && full != null && full.contains("Spigot")) name = "Spigot";
+                platform = ServerStats.describe(name, Bukkit.getBukkitVersion());
+                version = plugin.getDescription().getVersion();
+            }
+            stats = new ServerStats(Bukkit.getOnlinePlayers().size(), Bukkit.getMaxPlayers(), platform, version);
+        } catch (RuntimeException | LinkageError e) {
+            debug("Could not read the player counts: " + e);
+        }
     }
 
     public void reload() {
@@ -66,6 +89,12 @@ public class PurchaseManager implements DeliveryEngine.Host {
         if (!api.configured()) {
             debug("shopId or apiKey is not set, skipping poll.");
             return;
+        }
+        try {
+            // The poll sends the figures cached by the last refresh; this one serves the next poll.
+            scheduler.runGlobal(this::refreshStats);
+        } catch (RuntimeException e) {
+            debug("Could not schedule the player count refresh: " + e);
         }
         engine.poll();
     }
