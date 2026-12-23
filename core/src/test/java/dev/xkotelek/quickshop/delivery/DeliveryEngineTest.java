@@ -330,4 +330,71 @@ class DeliveryEngineTest {
         assertEquals(0, shop.claims.get());
         assertEquals(Collections.emptyList(), host.dispatched);
     }
+
+    @Test
+    void aFailedCommandIsReportedOnceAsyncWithTheIdUsedForTheClaim() throws IOException {
+        FakeShop shop = new FakeShop()
+                .add(FakeShop.order("order_1~2", "Steve", "give {player} diamond", "broken {player}", "explode {player}"))
+                .add(FakeShop.order("order_2", "Alex", "say {player}"));
+        FakeHost host = new FakeHost();
+        host.failing.add("broken Steve");
+        host.throwing.add("explode Steve");
+        DeliveryEngine engine = engine(shop, host);
+        engine.poll();
+        host.runAsync();
+        host.runMain();
+        assertTrue(shop.failures.isEmpty(), "the report waits for the async thread");
+        host.drain();
+        assertEquals(Collections.singletonList("order_1~2|Command 2/3 failed or is unknown: broken Steve"), shop.failures);
+        assertEquals(Arrays.asList("order_1~2", "order_2"), shop.claimed);
+        assertEquals(Arrays.asList("Steve:Rank", "Alex:Rank"), host.announced);
+    }
+
+    @Test
+    void aThrownCommandIsReportedWithItsException() throws IOException {
+        FakeShop shop = new FakeShop().add(FakeShop.order("order_1", "Steve", "explode {player}"));
+        FakeHost host = new FakeHost();
+        host.throwing.add("explode Steve");
+        engine(shop, host).poll();
+        host.drain();
+        assertEquals(Collections.singletonList("order_1|Command 1/1 threw java.lang.IllegalStateException: boom: explode Steve"), shop.failures);
+    }
+
+    @Test
+    void aFailedReportNeverBreaksDeliveryAndIsNotRetried() throws IOException {
+        FakeShop shop = new FakeShop()
+                .add(FakeShop.order("order_1", "Steve", "broken {player}"))
+                .add(FakeShop.order("order_2", "Alex", "broken {player}"));
+        shop.failThrows = true;
+        FakeHost host = new FakeHost();
+        host.failing.add("broken Steve");
+        host.failing.add("broken Alex");
+        DeliveryEngine engine = engine(shop, host);
+        engine.poll();
+        host.drain();
+        assertEquals(2, shop.failures.size());
+        assertEquals(Arrays.asList("Steve:Rank", "Alex:Rank"), host.announced);
+        assertEquals(2, count(host, "failed: broken"));
+        assertEquals(2, host.warnings.size());
+        assertEquals(2, host.debugs.stream().filter(d -> d.contains("Could not report the failed command")).count());
+        engine.poll();
+        host.drain();
+        assertEquals(2, shop.failures.size());
+    }
+
+    @Test
+    void anOlderQuickshopWithoutFailureReportsIsLoggedOnceAtDebug() throws IOException {
+        FakeShop shop = new FakeShop()
+                .add(FakeShop.order("order_1", "Steve", "broken {player}"))
+                .add(FakeShop.order("order_2", "Alex", "broken {player}"));
+        shop.failStatus = 404;
+        FakeHost host = new FakeHost();
+        host.failing.add("broken Steve");
+        host.failing.add("broken Alex");
+        engine(shop, host).poll();
+        host.drain();
+        assertEquals(2, shop.failures.size());
+        assertEquals(1, host.debugs.stream().filter(d -> d.contains("404")).count());
+        assertEquals(0, host.warnings.stream().filter(w -> w.contains("404")).count());
+    }
 }

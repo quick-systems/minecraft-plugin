@@ -12,6 +12,7 @@ import dev.xkotelek.quickshop.delivery.DeliveryEngine;
 import dev.xkotelek.quickshop.delivery.DeliveryJournal;
 import dev.xkotelek.quickshop.delivery.Http;
 import dev.xkotelek.quickshop.delivery.QuickshopApi;
+import dev.xkotelek.quickshop.delivery.ServerStats;
 import dev.xkotelek.quickshop.update.PluginDescriptor;
 import dev.xkotelek.quickshop.util.UpdateManager;
 import org.slf4j.Logger;
@@ -54,6 +55,7 @@ public final class QuickshopVelocity {
                 .orElse(version);
         config = readConfig();
         host = new VelocityHost(proxy, this, logger);
+        api.stats(this::stats);
 
         Path journalFile = dataDirectory.resolve("delivery-journal.json");
         DeliveryJournal journal = new DeliveryJournal(journalFile.toFile());
@@ -143,6 +145,29 @@ public final class QuickshopVelocity {
                 .delay(1, TimeUnit.SECONDS)
                 .repeat(interval, TimeUnit.SECONDS)
                 .schedule();
+    }
+
+    // The proxy's player count and player list limit are safe to read from the poll thread.
+    private ServerStats stats() {
+        Integer players = null;
+        Integer maxPlayers = null;
+        String platform = null;
+        try {
+            players = proxy.getPlayerCount();
+        } catch (RuntimeException | LinkageError e) {
+            // left out of the poll
+        }
+        try {
+            maxPlayers = proxy.getConfiguration().getShowMaxPlayers();
+        } catch (RuntimeException | LinkageError e) {
+            // left out of the poll
+        }
+        try {
+            platform = ServerStats.describe(proxy.getVersion().getName(), proxy.getVersion().getVersion());
+        } catch (RuntimeException | LinkageError e) {
+            // left out of the poll
+        }
+        return new ServerStats(players, maxPlayers, platform, version);
     }
 
     private void pollOnce() {

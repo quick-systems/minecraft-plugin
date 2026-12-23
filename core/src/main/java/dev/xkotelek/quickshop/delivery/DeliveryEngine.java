@@ -43,6 +43,12 @@ public final class DeliveryEngine {
         default ClaimResult claim(String shopId, String orderId, String claimToken) throws Exception {
             return claim(orderId, claimToken);
         }
+
+        // Tells quickshop that a command of a claimed order failed. Returns the HTTP status, or 0
+        // when the API has no such call. Only informs the shop owner, the claim is not touched.
+        default int reportFailure(String shopId, String orderId, String error) throws Exception {
+            return 0;
+        }
     }
 
     public interface Host {
@@ -97,6 +103,8 @@ public final class DeliveryEngine {
     private final AtomicBoolean legacyListReported = new AtomicBoolean(false);
     private final AtomicBoolean legacyBlockedReported = new AtomicBoolean(false);
     private final AtomicBoolean truncatedReported = new AtomicBoolean(false);
+    private final Set<String> failuresReported = bounded(RECENT_LIMIT);
+    private final AtomicBoolean failEndpointMissing = new AtomicBoolean(false);
     private final Set<String> forced = ConcurrentHashMap.newKeySet();
     private final Set<String> confirmed = ConcurrentHashMap.newKeySet();
     private final Object room = new Object();
@@ -707,7 +715,7 @@ public final class DeliveryEngine {
                 int start = done;
                 while (done < total && budget > 0 && !stopped.get()) {
                     mark(id, done + 1);
-                    runCommand(id, done, entry.commands);
+                    runCommand(entry, done);
                     done++;
                     budget--;
                     ran.put(id, done);
@@ -730,13 +738,47 @@ public final class DeliveryEngine {
         }
     }
 
-    private void runCommand(String id, int index, List<String> commands) {
+    private void runCommand(DeliveryJournal.Entry entry, int index) {
+        List<String> commands = entry.commands;
         String command = commands.get(index);
-        String label = "Command " + (index + 1) + "/" + commands.size() + " of order " + id;
+        String step = "Command " + (index + 1) + "/" + commands.size();
+        String label = step + " of order " + entry.id;
         try {
-            if (!host.dispatch(command)) host.warn(label + " failed: " + command);
+            if (!host.dispatch(command)) {
+                host.warn(label + " failed: " + command);
+                reportFailure(entry, step + " failed or is unknown: " + command);
+            }
         } catch (RuntimeException e) {
             host.warn(label + " threw " + e + ": " + command);
+            reportFailure(entry, step + " threw " + e + ": " + command);
+        }
+    }
+
+    // Fire and forget on the async thread, at most once per order and run. Nothing here can
+    // throw into the delivery or hold up the next poll, and a failed report is never retried.
+    private void reportFailure(DeliveryJournal.Entry entry, String error) {
+        if (!failuresReported.add(entry.id)) return;
+        try {
+            host.runAsync(() -> sendFailure(entry.shop, entry.id, error));
+        } catch (RuntimeException e) {
+            host.debug("Could not report the failed command of order " + entry.id + " to quickshop: " + e);
+        }
+    }
+
+    private void sendFailure(String shop, String id, String error) {
+        try {
+            int status = api.reportFailure(shop, id, error);
+            if (status == 404) {
+                if (failEndpointMissing.compareAndSet(false, true)) {
+                    host.debug("quickshop answered 404 to the failure report of order " + id + ", it may run an older version without failure reports.");
+                }
+            } else if (status == Http.TOO_MANY_REQUESTS) {
+                host.debug("The failure report of order " + id + " was rate limited by quickshop and is not sent again.");
+            } else if (status != 0 && status != 200 && status != 409) {
+                host.debug("quickshop answered " + status + " to the failure report of order " + id + ".");
+            }
+        } catch (Exception e) {
+            host.debug("Could not report the failed command of order " + id + " to quickshop: " + e);
         }
     }
 
