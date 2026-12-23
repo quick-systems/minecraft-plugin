@@ -24,6 +24,9 @@ final class FakeShop implements DeliveryEngine.Api {
     final Set<String> refunded = new HashSet<>();
     final Set<String> disputed = new HashSet<>();
     boolean legacyComplete = false;
+    final List<String> failures = new ArrayList<>();
+    int failStatus = 200;
+    boolean failThrows = false;
 
     static JsonObject order(String id, String nickname, String... commands) {
         JsonObject order = new JsonObject();
@@ -106,5 +109,12 @@ final class FakeShop implements DeliveryEngine.Api {
         if (claimToken != null) tokens.put(orderId, claimToken);
         if (legacyComplete) return ClaimResult.parse(200, "{\"error\":false,\"message\":\"order completed\"}");
         return ClaimResult.parse(200, "{\"error\":false,\"claimed\":true,\"message\":\"order completed\"}");
+    }
+
+    @Override
+    public synchronized int reportFailure(String shopId, String orderId, String error) throws Exception {
+        failures.add(orderId + "|" + error);
+        if (failThrows) throw new java.io.IOException("connection refused");
+        return failStatus;
     }
 }

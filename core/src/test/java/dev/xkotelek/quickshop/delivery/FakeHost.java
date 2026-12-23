@@ -16,6 +16,7 @@ final class FakeHost implements DeliveryEngine.Host {
     final List<String> announced = new ArrayList<>();
     final List<String> warnings = Collections.synchronizedList(new ArrayList<String>());
     final List<String> infos = new ArrayList<>();
+    final List<String> debugs = Collections.synchronizedList(new ArrayList<String>());
     final Set<String> online = new HashSet<>();
     final Set<String> failing = new HashSet<>();
     final Set<String> throwing = new HashSet<>();
@@ -98,6 +99,7 @@ final class FakeHost implements DeliveryEngine.Host {
 
     @Override
     public void debug(String message) {
+        debugs.add(message);
     }
 
     static final class Crash extends Error {
