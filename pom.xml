@@ -22,7 +22,7 @@
   <properties>
     <!-- The plugin version. Every module, plugin.yml and velocity-plugin.json
          take it from here, so a release only changes this line. -->
-    <revision>1.11.1</revision>
+    <revision>1.11.2</revision>
     <!-- Java 8 bytecode so the jar runs on every server from 1.8 to the latest.
          Only the velocity module raises it, since Velocity needs Java 17. -->
     <maven.compiler.release>8</maven.compiler.release>
