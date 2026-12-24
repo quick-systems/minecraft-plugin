@@ -53,6 +53,12 @@ final class FakeShop implements DeliveryEngine.Api {
         return this;
     }
 
+    // What "Retry delivery" does in quickshop: the order is undelivered again and no claim token is on it.
+    synchronized void retry(String orderId) {
+        delivered.put(orderId, false);
+        tokens.remove(orderId);
+    }
+
     @Override
     public synchronized OrderPage fetch(String cursor) {
         return fetch(cursor, pageSize);

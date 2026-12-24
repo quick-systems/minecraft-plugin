@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class DeliveryEngine {
     public static final int MAX_PAGES = 10;
@@ -107,7 +108,10 @@ public final class DeliveryEngine {
     private final AtomicBoolean runnerScheduled = new AtomicBoolean(false);
     private final AtomicInteger claiming = new AtomicInteger();
     private final Object idle = new Object();
-    private final Set<String> recent = bounded(RECENT_LIMIT);
+    // The poll during which an order was last claimed or finished here. A list read by that poll may still show the
+    // order, a later one shows it only when quickshop hands it out again because the seller retried it.
+    private final Map<String, Long> settled = boundedMap(RECENT_LIMIT);
+    private final AtomicLong polls = new AtomicLong();
     private final Set<String> reported = bounded(RECENT_LIMIT);
     private final Set<String> failedPages = bounded(RECENT_LIMIT);
     private final AtomicBoolean journalFullReported = new AtomicBoolean(false);
@@ -205,6 +209,7 @@ public final class DeliveryEngine {
             host.debug("The previous poll is still running, skipping this one.");
             return false;
         }
+        polls.incrementAndGet();
         boolean handedOff = false;
         try {
             requeueJournal(true);
@@ -309,7 +314,16 @@ public final class DeliveryEngine {
     }
 
     private boolean known(String id) {
-        return inFlight.contains(id) || recent.contains(id) || journal.contains(id);
+        return inFlight.contains(id) || settledInThisPoll(id) || journal.contains(id);
+    }
+
+    private boolean settledInThisPoll(String id) {
+        Long poll = settled.get(id);
+        return poll != null && poll >= polls.get();
+    }
+
+    private void settledNow(String id) {
+        settled.put(id, polls.get());
     }
 
     private void apply(List<JsonObject> orders, boolean legacyFull) {
@@ -518,7 +532,7 @@ public final class DeliveryEngine {
             return false;
         }
         if (result.outcome() == ClaimResult.Outcome.ALREADY_DELIVERED) {
-            recent.add(entry.id);
+            settledNow(entry.id);
             forget(entry.id);
             host.debug("Order " + entry.id + " was already delivered elsewhere, skipping it.");
             return false;
@@ -526,14 +540,14 @@ public final class DeliveryEngine {
         if (!result.claimed()) {
             host.warn("Order " + entry.id + " was not claimed: " + result.message());
             forget(entry.id);
-            recent.remove(entry.id);
+            settled.remove(entry.id);
             return false;
         }
         if (result.legacy() && legacyReported.compareAndSet(false, true)) {
             host.warn("quickshop confirmed the claim of order " + entry.id + " without a claim token, so it runs an older version."
                     + " Orders are delivered, but until quickshop is updated two servers that poll the same shop may both run an order.");
         }
-        recent.add(entry.id);
+        settledNow(entry.id);
         try {
             journal.markReady(entry.id);
         } catch (IOException e) {
@@ -581,14 +595,14 @@ public final class DeliveryEngine {
         }
         reported.remove("recheck|" + entry.id);
         if (result.outcome() == ClaimResult.Outcome.ALREADY_DELIVERED) {
-            recent.add(entry.id);
+            settledNow(entry.id);
             forget(entry.id);
             host.warn("Order " + entry.id + " waited in the delivery journal, but quickshop now says another claim delivered it, so its commands do not run here."
                     + " If nobody delivered it, deliver it by hand.");
             return false;
         }
         if (!result.claimed()) {
-            recent.remove(entry.id);
+            settled.remove(entry.id);
             forget(entry.id);
             host.warn("Order " + entry.id + " waited in the delivery journal, but quickshop no longer confirms it (" + result.message()
                     + "), so it is cancelled and its commands do not run.");
@@ -847,6 +861,7 @@ public final class DeliveryEngine {
                     host.warn("Could not send the bought message for order " + entry.id + ": " + e);
                 }
             }
+            settledNow(entry.id);
             ids.add(entry.id);
         }
         try {
@@ -871,7 +886,7 @@ public final class DeliveryEngine {
         for (DeliveryJournal.Entry entry : journal.entries()) {
             if (stopped.get()) break;
             if (!inFlight.add(entry.id)) continue;
-            recent.add(entry.id);
+            settledNow(entry.id);
             if (entry.state == DeliveryJournal.State.PENDING) {
                 try {
                     host.runAsync(() -> retryPending(entry));
@@ -922,11 +937,15 @@ public final class DeliveryEngine {
     }
 
     private static Set<String> bounded(final int limit) {
-        return Collections.synchronizedSet(Collections.newSetFromMap(new LinkedHashMap<String, Boolean>() {
+        return Collections.newSetFromMap(DeliveryEngine.<Boolean>boundedMap(limit));
+    }
+
+    private static <T> Map<String, T> boundedMap(final int limit) {
+        return Collections.synchronizedMap(new LinkedHashMap<String, T>() {
             @Override
-            protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+            protected boolean removeEldestEntry(Map.Entry<String, T> eldest) {
                 return size() > limit;
             }
-        }));
+        });
     }
 }

@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -157,9 +158,10 @@ class DeliveryEngineTest {
         engine.poll();
         host.runMain();
         host.drain();
+        assertEquals(1, claims.get());
         engine.poll();
         host.drain();
-        assertEquals(1, claims.get());
+        assertEquals(2, claims.get(), "a list read after the delivery is settled by quickshop's answer to the claim");
         assertEquals(Collections.singletonList("give Steve diamond"), host.dispatched);
     }
 
@@ -416,5 +418,96 @@ class DeliveryEngineTest {
         assertEquals(2, shop.failures.size());
         assertEquals(1, host.debugs.stream().filter(d -> d.contains("404")).count());
         assertEquals(0, host.warnings.stream().filter(w -> w.contains("404")).count());
+    }
+
+    @Test
+    void anOrderTheSellerRetriesRunsAgainWithoutARestart() throws IOException {
+        FakeShop shop = new FakeShop().add(FakeShop.order("order_1", "Steve", "give {player} diamond"));
+        FakeHost host = new FakeHost();
+        host.failing.add("give Steve diamond");
+        DeliveryEngine engine = engine(shop, host);
+        engine.poll();
+        host.drain();
+        String firstToken = shop.tokens.get("order_1");
+        assertEquals(1, shop.failures.size());
+        assertEquals(Collections.emptyList(), host.announced);
+
+        host.failing.clear();
+        shop.retry("order_1");
+        engine.poll();
+        host.drain();
+        assertEquals(Arrays.asList("give Steve diamond", "give Steve diamond"), host.dispatched);
+        assertEquals(Collections.singletonList("Steve:Rank"), host.announced);
+        assertNotEquals(firstToken, shop.tokens.get("order_1"), "a retried order is claimed with a new token");
+
+        engine.poll();
+        host.drain();
+        assertEquals(2, host.dispatched.size(), "a delivered order is not run again");
+        assertEquals(2, shop.claims.get());
+    }
+
+    @Test
+    void aSecondFailureOfARetriedOrderIsReportedToo() throws IOException {
+        FakeShop shop = new FakeShop().add(FakeShop.order("order_1", "Steve", "broken {player}"));
+        FakeHost host = new FakeHost();
+        host.failing.add("broken Steve");
+        DeliveryEngine engine = engine(shop, host);
+        engine.poll();
+        host.drain();
+        shop.retry("order_1");
+        engine.poll();
+        host.drain();
+        assertEquals(2, shop.failures.size());
+        assertNotEquals(shop.failureTokens.get(0), shop.failureTokens.get(1));
+    }
+
+    @Test
+    void anOrderAnotherServerFailedIsPickedUpAfterARetry() throws IOException {
+        FakeShop shop = new FakeShop().add(FakeShop.order("order_1", "Steve", "give {player} diamond"));
+        FakeHost first = new FakeHost();
+        first.failing.add("give Steve diamond");
+        FakeHost second = new FakeHost();
+        DeliveryEngine a = engine(shop, first);
+        DeliveryEngine b = engine(shop, second);
+        a.poll();
+        b.poll();
+        first.drain();
+        second.drain();
+        assertEquals(Collections.emptyList(), second.dispatched);
+
+        shop.retry("order_1");
+        b.poll();
+        second.drain();
+        assertEquals(Collections.singletonList("give Steve diamond"), second.dispatched);
+    }
+
+    @Test
+    void aListReadBeforeTheDeliveryFinishedNeverRunsTheOrderAgain() throws IOException {
+        JsonObject order = FakeShop.order("order_1", "Steve", "give {player} diamond");
+        FakeShop shop = new FakeShop().add(order);
+        FakeHost host = new FakeHost();
+        AtomicInteger claims = new AtomicInteger();
+        AtomicInteger fetches = new AtomicInteger();
+        DeliveryEngine.Api api = new DeliveryEngine.Api() {
+            @Override
+            public OrderPage fetch(String cursor) {
+                // The second list is read while the order still runs, and it finishes before the list is applied.
+                if (fetches.incrementAndGet() == 2) host.drain();
+                return new OrderPage(Collections.singletonList(order.deepCopy()), null);
+            }
+
+            @Override
+            public ClaimResult claim(String orderId) {
+                claims.incrementAndGet();
+                return shop.claim(orderId);
+            }
+        };
+        DeliveryEngine engine = engine(api, host);
+        engine.poll();
+        host.runMain();
+        engine.poll();
+        host.drain();
+        assertEquals(1, claims.get());
+        assertEquals(Collections.singletonList("give Steve diamond"), host.dispatched);
     }
 }
