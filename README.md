@@ -533,7 +533,11 @@ On Velocity the same subcommands are `/quickshopv` and `/qsv`, see
 
 ## License
 
-Copyright 2025 [xKotelek](https://kotelek.dev).
+[PolyForm Noncommercial 1.0.0](LICENSE), with one addition: any Minecraft server
+may run the plugin to deliver quickshop orders, also when the server earns money.
+You may read, change and share the code for any noncommercial purpose. Selling the
+plugin or building a paid product on it needs written permission. Copyright 2025 to
+2026 [xKotelek](https://kotelek.dev).
 
 Not an official Minecraft product. Not approved by or associated with Mojang or
 Microsoft.
