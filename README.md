@@ -76,7 +76,11 @@ from there. The GitHub Actions workflow in
 [`.github/workflows/maven.yml`](.github/workflows/maven.yml) builds and tests
 every push to `main` and every pull request into it with a read-only token.
 Only pushes to `main` reach the separate release job, which publishes the jar
-built for that push when no release exists yet for the version in `pom.xml`.
+built for that push when no release exists yet for the version in `pom.xml`. The
+job after it sends the same jar to
+[Modrinth](https://modrinth.com/plugin/quickshop-webstore) when that version is
+not there yet. It needs a `MODRINTH_TOKEN` repository secret, and copies the
+supported Minecraft versions from the newest version on Modrinth.
 
 ## Install
 
