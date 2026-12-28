@@ -148,3 +148,39 @@ jobs:
             exit 1
           fi
           echo "Published quickshop-$VERSION.jar with sha256:$SHA256"
+
+  # Runs on every push to main. The script leaves a version that is already on
+  # Modrinth alone, so a failed upload can be run again.
+  modrinth:
+    needs: [build, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: plugin-modrinth
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      MODRINTH_PROJECT: quickshop-webstore
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download the released jar
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download "v$VERSION" --pattern "quickshop-$VERSION.jar" --dir dist-release
+
+      - name: Publish the version on Modrinth
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        run: |
+          if [ -z "$MODRINTH_TOKEN" ]; then
+            echo "::warning::The MODRINTH_TOKEN secret is not set, so v$VERSION was not sent to Modrinth."
+            exit 0
+          fi
+          export CHANGELOG="Release notes: https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION"
+          python3 .github/scripts/modrinth_publish.py "dist-release/quickshop-$VERSION.jar" "$VERSION"
