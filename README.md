@@ -40,7 +40,7 @@ never sees a card or a Stripe key.
 
 One jar covers **Spigot and Paper from 1.8.8 through the latest release**,
 **Folia 1.20.1 or newer**, and **Velocity 3.3 or newer** (tested on Velocity
-4.x):
+4.x). The plugin is tested on every Minecraft version from 1.8.8 through 26.4:
 
 - Spigot, Paper and their forks read `plugin.yml`. Everything they load is Java
   8 bytecode with `api-version: 1.13`, which older servers ignore.
