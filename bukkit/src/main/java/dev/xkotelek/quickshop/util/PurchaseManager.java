@@ -77,6 +77,10 @@ public class PurchaseManager implements DeliveryEngine.Host {
         String rawIp = plugin.getConfig().getString("serverInternalIp", "");
         String serverIp = rawIp == null ? "" : rawIp.trim();
         api.configure(plugin.getConfig().getString("shopId", ""), plugin.getConfig().getString("apiKey", ""), serverIp);
+        if (!api.configured()) {
+            plugin.getLogger().warning("shopId or apiKey is not set in config.yml, so no order can be delivered. "
+                    + "Copy both from the Servers page of your shop, then run /quickshop reload.");
+        }
         boolean deliverToOffline = plugin.getConfig().getBoolean("deliverToOfflinePlayers", true);
         boolean broadcastBought = plugin.getConfig().getBoolean("broadcastBoughtMessage", true);
         List<String> messages = new ArrayList<>();

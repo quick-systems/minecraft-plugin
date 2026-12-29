@@ -468,7 +468,7 @@ that same official release. Downloads only follow `https` links on
 `github.com`, `api.github.com`, `objects.githubusercontent.com` and
 `release-assets.githubusercontent.com`, and are capped at 10 MiB. Before the file
 is kept, the plugin checks that its size and SHA-256 digest match the release
-(when GitHub lists a digest), that it is a readable jar and that the descriptor
+(a release without a digest is refused), that it is a readable jar and that the descriptor
 the running platform loads, `plugin.yml` on a server and `velocity-plugin.json`
 on Velocity, names `quickshop` with the release version and a main class that
 is in the jar. Servers and proxies download the same jar. It is written to a

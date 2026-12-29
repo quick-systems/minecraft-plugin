@@ -97,7 +97,7 @@ public final class UpdateDownloader {
     }
 
     public static void checkDigest(byte[] bytes, String digest) throws IOException {
-        if (digest == null || digest.isEmpty()) return;
+        if (digest == null || digest.isEmpty()) throw new VerificationException("the release has no SHA-256 for the jar");
         if (!digest.regionMatches(true, 0, "sha256:", 0, 7)) throw new VerificationException("unsupported digest " + digest);
         String expected = digest.substring(7).toLowerCase(Locale.ROOT);
         if (!expected.matches("[0-9a-f]{64}")) throw new VerificationException("malformed digest");

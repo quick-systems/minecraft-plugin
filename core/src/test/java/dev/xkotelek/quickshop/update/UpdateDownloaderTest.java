@@ -94,11 +94,12 @@ class UpdateDownloaderTest {
     }
 
     @Test
-    void aMissingDigestStillVerifiesTheJar() throws Exception {
+    void aMissingDigestIsRefused() throws Exception {
         byte[] jar = UpdateFakes.pluginJar("quickshop", "1.7");
         JsonObject asset = UpdateFakes.asset("quickshop-1.7.jar", UpdateFakes.DOWNLOAD_URL, jar.length, null);
-        UpdateDownloader.Result result = new UpdateDownloader(serving(jar), updates(), UpdateFakes.PLUGIN_YML).download(release(asset));
-        assertEquals(UpdateDownloader.Outcome.DOWNLOADED, result.outcome);
+        UpdateDownloader downloader = new UpdateDownloader(serving(jar), updates(), UpdateFakes.PLUGIN_YML);
+        assertThrows(UpdateDownloader.VerificationException.class, () -> downloader.download(release(asset)));
+        assertFalse(Files.exists(updates().resolve("quickshop-1.7.jar")));
     }
 
     @Test
